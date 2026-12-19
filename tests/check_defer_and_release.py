@@ -153,9 +153,9 @@ def check_release(browser):
         button.click()
         status.get_by_text('比 GitHub 稳定版 v2.5.7 更新', exact=False).wait_for()
         assert link.is_hidden() and len(requests) == 1
-        version = 'v2.5.100'
+        version = 'v2.6.100'
         button.click()
-        status.get_by_text('可更新至 v2.5.100', exact=True).wait_for()
+        status.get_by_text('可更新至 v2.6.100', exact=True).wait_for()
         assert link.get_attribute('href') == f'{DOWNLOAD}{version}/zhihuishu-mastery.user.js'
         valid_asset = False
         button.click()
@@ -164,13 +164,13 @@ def check_release(browser):
         page.evaluate("GM_setValue('mastery-release-attempt',0)")
         valid_asset = True
         panel.locator('[name=autoRelease]').check()
-        status.get_by_text('可更新至 v2.5.100', exact=True).wait_for()
+        status.get_by_text('可更新至 v2.6.100', exact=True).wait_for()
         page.reload()
         panel.get_by_text('跳题与脚本更新', exact=True).click()
         assert panel.locator('[name=autoRelease]').is_checked() and len(requests) == 4
         rate_limited = True
         button.click()
-        status.get_by_text('可更新至 v2.5.100', exact=True).wait_for()
+        status.get_by_text('可更新至 v2.6.100', exact=True).wait_for()
         assert link.get_attribute('href') == f'{DOWNLOAD}{version}/zhihuishu-mastery.user.js'
         assert requests[-3:] == [GITHUB, f'{RELEASES}/latest', f'{RELEASES}/expanded_assets/{version}']
     print('GitHub check passed: older/newer, invalid asset, opt-in cooldown and API rate-limit fallback', flush=True)

@@ -13,9 +13,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('report', type=Path)
 parser.add_argument('--expect-pending', type=int)
 parser.add_argument('--expect-total', type=int)
+parser.add_argument('--baseline', type=Path, help='Optional pre-direct-entry userscript, for legacy card navigation only')
 args = parser.parse_args()
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = userscript(ROOT)
+SCRIPT = args.baseline.read_text(encoding='utf-8') if args.baseline else userscript(ROOT)
 report = json.loads(args.report.read_text(encoding='utf-8-sig'))
 snapshot = report['snapshot']
 nodes = snapshot['elements']
@@ -113,7 +114,11 @@ with sync_playwright() as p:
         if mode == 'native':
             page.screenshot(path=str(ROOT / '.local' / 'real-card-plan-replay.png'))
         panel.get_by_role('button', name='开始本课程').click()
-        page.wait_for_url('**/learnPage/**')
+        if args.baseline:
+            page.wait_for_url('**/learnPage/**')
+        else:
+            page.wait_for_url(f'**/masteryHistory/{course}/{cls}/*?**')
+            assert urlsplit(page.url).query.startswith('isFreeExam=0&nodeName=')
         panel.wait_for()
         state = json.loads(page.evaluate('window.name'))
         task = state['mastery-task']
@@ -124,12 +129,19 @@ with sync_playwright() as p:
         assert task['catalogUnresolved'] == []
         assert state['mastery-task-history'][-1]['course'] == old_course
         assert task['catalogSource'] == ('api+dom' if mode == 'broken-api' else 'dom')
-        assert f'/{task["queue"][0]["point"]}/' in page.url
-        entries = [entry for key, value in state.items() if key.startswith('mastery-panel-log-v2:') for entry in value]
-        assert any(entry['event'] == 'navigation.card-click' for entry in entries)
-        if mode == 'fallback':
-            assert any(entry['event'] == 'navigation.card-fallback' for entry in entries)
+        first = task['queue'][0]['point']
+        if args.baseline:
+            assert f'/{task["queue"][0]["point"]}/' in page.url
+            entries = [entry for key, value in state.items() if key.startswith(('mastery-panel-log-v2:', 'mastery-debug:')) for entry in value]
+            assert any(entry['event'] == 'navigation.card-click' for entry in entries)
+            if mode == 'fallback':
+                assert any(entry['event'] == 'navigation.card-fallback' for entry in entries)
+        else:
+            assert urlsplit(page.url).path == f'/masteryHistory/{course}/{cls}/{first}'
+            entries = [entry for key, value in state.items() if key.startswith('mastery-panel-log-v2:') for entry in value]
+            assert any(entry['event'] == 'navigation.assign' and entry['data']['phase'] == 'learn' for entry in entries)
+            assert not any(entry['event'] in ('navigation.card-click', 'navigation.card-fallback') for entry in entries)
         assert not errors, errors
-        print(f'{mode}: all {len(expected)} pending points from {len(roots)} real cards queued exactly; stale course archived; next page reached.')
+        print(f'{mode}: all {len(expected)} pending points from {len(roots)} snapshot cards queued exactly; stale course archived; next page reached.')
         context.close()
     browser.close()

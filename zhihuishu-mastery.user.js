@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         智慧树 · 掌握度助手
 // @namespace    local.zhihuishu.mastery
-// @version      2.5.17
+// @version      2.6.0
 // @homepageURL  https://github.com/17hwliao/zhihuishu
 // @supportURL   https://github.com/17hwliao/zhihuishu/issues
 // @updateURL    none
 // @license      MIT
-// @description  在 AI 智慧课程中处理未满掌握度的知识点，使用当前知识点临时记忆与可配置模型接口。
+// @description  智慧树知到 AI 智慧课程掌握度练习助手，支持自定义达标阈值、必学与选学筛选、历史解析复用、图题及多模型 API。
 // @match        https://ai-smart-course-student-pro.zhihuishu.com/*
 // @match        https://studentexamcomh5.zhihuishu.com/studentReviewTestOrExam/*
 // @match        https://onlineweb.zhihuishu.com/*
@@ -18,6 +18,8 @@
 // @grant        GM_deleteValue
 // @grant        GM_xmlhttpRequest
 // @grant        GM_info
+// @grant        GM_notification
+// @grant        GM_setClipboard
 // @connect      api.deepseek.com
 // @connect      api.github.com
 // @connect      github.com
@@ -31,9 +33,9 @@
     'use strict';
     const LEARN_HOST = 'ai-smart-course-student-pro.zhihuishu.com';
     const EXAM_HOST = 'studentexamcomh5.zhihuishu.com';
-    const VERSION = '2.5.17';
-    const RELEASE_VERSION = '1.0.0';
-    const BUILD = 'dev-07a792c3eb34';
+    const VERSION = '2.6.0';
+    const RELEASE_VERSION = '2.6.0';
+    const BUILD = 'v2-6-0-ee847aad288b';
     const RELEASES = 'https://github.com/17hwliao/zhihuishu/releases';
     const RELEASE_API = 'https://api.github.com/repos/17hwliao/zhihuishu/releases/latest';
     const HUB_HOSTS = ['onlineweb.zhihuishu.com'];
@@ -75,6 +77,75 @@
                 return { kind: 'exam', course: p[4], cls, point, paper, attempt: p[1], key: `${paper}:${p[1]}` };
         }
         return null;
+    }
+
+    function routeIdentity(href) {
+        let page;
+        try { page = route(href); } catch { return null; }
+        return page ? [page.kind, page.course, page.cls, page.point, page.key].filter(Boolean).join(':') : null;
+    }
+
+    function normalizeMasteryTarget(value, fallback = 100) {
+        const valid = v => (typeof v === 'number' || typeof v === 'string' && /^\d+$/.test(v.trim()))
+            && Number.isInteger(+v) && +v >= 1 && +v <= 100;
+        return valid(value) ? +value : valid(fallback) ? +fallback : 100;
+    }
+
+    function detectStudyCategory(input) {
+        const node = typeof input === 'string' ? { badgeText: input } : input;
+        if (!node || typeof node !== 'object') return null;
+        for (const key of ['isRequired', 'mustLearn', 'isMust']) {
+            if ([true, 1, '1'].includes(node[key])) return 'required';
+            if ([false, 0, '0'].includes(node[key])) return 'elective';
+        }
+        if ([1, '1'].includes(node.resourcesSyncType)) return 'required';
+        if ([2, '2'].includes(node.resourcesSyncType)) return 'elective';
+        const enums = [node.studyCategory, node.studyType, node.learnType, node.requiredType];
+        for (const field of enums) {
+            const value = norm(field).toLowerCase();
+            if (['required', 'must', 'compulsory'].includes(value)) return 'required';
+            if (['elective', 'optional'].includes(value)) return 'elective';
+        }
+        const labels = Array.isArray(node.labelList)
+            ? node.labelList.map(item => typeof item === 'string' ? item : item?.labelName ?? item?.name) : [];
+        const text = [...enums, node.courseCategory, node.courseNature, node.courseAttribute, node.courseAttrName,
+            node.studyTypeName, node.learnTypeName, node.tagName, node.badgeText, node.categoryName, ...labels]
+            .filter(v => typeof v === 'string').join(' ');
+        const required = /必学|必修/.test(text), elective = /选学|选修/.test(text);
+        return required === elective ? null : required ? 'required' : 'elective';
+    }
+
+    function categoryFields(item) {
+        const studyCategory = detectStudyCategory(item);
+        return studyCategory ? { studyCategory } : {};
+    }
+
+    function normalizeCourseFilter(value) {
+        return ['required', 'elective'].includes(value) ? value : 'all';
+    }
+
+    function matchesCourseFilter(item, filter) {
+        return normalizeCourseFilter(filter) === 'all' || (item?.studyCategory ?? item) === filter;
+    }
+
+    function filterByStudyCategory(items, filter) {
+        const hasCategoryMeta = items.some(item => normalizeCourseFilter(item.studyCategory) !== 'all');
+        const matched = [], skipped = [];
+        for (const item of items)
+            (!hasCategoryMeta || matchesCourseFilter(item, filter) ? matched : skipped).push(item);
+        return { matched, skipped, hasCategoryMeta };
+    }
+
+    function resolveModelsEndpoint(provider, baseUrl = '') {
+        return resolveAIEndpoint(provider, baseUrl).replace(/\/chat\/completions$/, '/models');
+    }
+
+    function parseModelsResponse(payload) {
+        const rows = Array.isArray(payload) ? payload : payload?.data;
+        if (!Array.isArray(rows)) return [];
+        const ids = rows.map(row => typeof row === 'string' ? row : row?.id)
+            .filter(id => typeof id === 'string' && /^[\x21-\x7e]{1,200}$/.test(id));
+        return [...new Set(ids)].sort().slice(0, 200);
     }
 
     function resultVerdict(items) {
@@ -158,7 +229,7 @@
                     }
                     onCheck({ ...record, status: 'graded' });
                     if (!points.has(uid) || points.get(uid).high < high)
-                        points.set(uid, { point: uid, name: norm(node.knowledgeName) || uid, high, rounds: 0 });
+                        points.set(uid, { point: uid, name: norm(node.knowledgeName) || uid, high, rounds: 0, ...categoryFields(node) });
                 }
             }
         }
@@ -177,7 +248,7 @@
             if (!match || !Number.isFinite(high) || high < 0 || high > 100 || !row.masteryLabel) {
                 problems.push({ point, reason: 'card-mastery-unreadable' }); continue;
             }
-            if (!points.has(point) || points.get(point).high < high) points.set(point, { point, name, high, rounds: 0 });
+            if (!points.has(point) || points.get(point).high < high) points.set(point, { point, name, high, rounds: 0, ...categoryFields(row) });
         }
         return { points: [...points.values()].sort((a, b) => b.high - a.high), excluded,
             problems, allIds: [...allIds], total: allIds.size };
@@ -223,7 +294,7 @@
             const supportedFlag = node.newFlag == null || Boolean(node.newFlag);
             if (supportedType && supportedFlag && [course, cls].every(isId)
                 && [node.courseId, node.classId].every(id => typeof id !== 'number' || Number.isSafeInteger(id)))
-                found.set(`${course}:${cls}`, { course, cls, name: norm(node.courseName ?? node.name) || course });
+                found.set(`${course}:${cls}`, { course, cls, name: norm(node.courseName ?? node.name) || course, ...categoryFields(node) });
             Object.values(node).forEach(item => walk(item, depth + 1));
         }
         walk(payload);
@@ -462,6 +533,8 @@
             safeUrl, redact, discoverCourses, parsePlatformJSON, cardCatalog, normalizeAPIKey, apiFailure, questionSignature,
             resolveAIEndpoint, chatPayload, resumeDestination, createMemory, scopeEqual, answerKey,
             confirmedAnswers, failedAnswers, saveMemoryAnswer, sealMemoryPaper, applyMemoryGrade, appendOutbox, acknowledgeOutbox, memoryDefinition, submittedEchoMatches,
+            normalizeMasteryTarget, detectStudyCategory, normalizeCourseFilter, matchesCourseFilter,
+            filterByStudyCategory, resolveModelsEndpoint, parseModelsResponse, routeIdentity,
             upgradeTask, upgradeMemory, masteryUrl, compatibleTokenParameter };
         return;
     }
@@ -473,6 +546,9 @@
     const apiBrowserFetch = globalThis.fetch?.bind(globalThis);
     const BOOT_AT = Date.now();
     const view = () => route(location.href) ?? { kind: 'hub', course: null, cls: null };
+    const unrelatedPage = () => location.hostname === EXAM_HOST && view().kind !== 'exam'
+        || location.hostname === LEARN_HOST && /\/singleCourse\/taskAndExam\//.test(location.href);
+    if (unrelatedPage()) return;
     const knownCourses = new Map();
     const logKey = `mastery-panel-log-v2:${DOCUMENT_ID}`;
     const logEntries = [];
@@ -672,6 +748,7 @@
     }
     const aiConfig = () => ({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', key: '',
         tokenParameter: 'max_tokens', guessFallback: true, visionTarget: null, visionAuto: false,
+        masteryTarget: 100, courseFilter: 'all', keepAlive: true, desktopNotify: false,
         localLogs: false, localDebug: false, ...GM_getValue('mastery-ai', {}) });
     const apiIdentity = config => JSON.stringify([resolveAIEndpoint(config.provider, config.baseUrl), config.model,
         normalizeAPIKey(config.key), config.tokenParameter ?? 'max_tokens',
@@ -691,6 +768,8 @@
         controls.baseUrl.disabled = provider === 'deepseek';
         controls.baseUrl.required = provider === 'custom';
         controls.baseUrl.closest('label').hidden = provider === 'deepseek';
+        controls.apiPreset.closest('label').hidden = provider !== 'custom';
+        controls.fetchModels.hidden = provider !== 'custom';
         let endpoint, profile;
         try {
             endpoint = resolveAIEndpoint(provider, controls.baseUrl.value);
@@ -1007,10 +1086,10 @@
         const score = empty ? 0 : numeric ? Number(value) : null;
         const high = score !== null && score >= 0 && score <= 100 ? score : null;
         const status = high === null ? (value === undefined ? 'missing' : 'invalid') : empty ? 'empty-as-zero' : 'numeric';
-        const retained = paper?.at === at && paper.high !== null
+        const retained = matchesObservation(at) && paper.high !== null
             && (high === null || (paper.source === 'mastery-history' && source !== paper.source)
                 || (empty && paper.status === 'numeric' && paper.source === source));
-        if (!retained) paper = { at, high, source, status };
+        if (!retained) paper = { at, bootId: BOOT_AT, routeKey: routeIdentity(at), high, source, status };
         log(high === null ? 'warn' : 'info', 'mastery.captured', { source, status, result: high, count });
     }
 
@@ -1104,14 +1183,19 @@
         if (/\/(queryStudentAICourseList|getCourseList|course-list|home-all-course-list|home-course-list|home-course-list-smart)$/.test(path)
             && httpOK && payload?.success !== false) {
             const courses = discoverCourses(payload);
-            for (const course of courses) knownCourses.set(`${course.course}:${course.cls}`, course);
+            for (const course of courses) {
+                const key = `${course.course}:${course.cls}`;
+                knownCourses.set(key, { ...knownCourses.get(key), ...course });
+            }
+            if (view().kind === 'hub' && controls) scanCourseLinks();
             log('info', 'courses.discovered', { source: path, count: courses.length, courses });
         }
-        if (!page || !httpOK || location.href !== at || payload?.success === false && !path.endsWith('/saveAnswer')) {
+        const sameHistory = page?.kind === 'history' && routeIdentity(at) === routeIdentity(location.href);
+        if (!page || !httpOK || location.href !== at && !sameHistory || payload?.success === false && !path.endsWith('/saveAnswer')) {
             if (page && location.href !== at) log('warn', 'network.stale-response', { path, requestedPage: safeUrl(at) });
             return;
         }
-        pageFreshAt = Date.now();
+        if (!sameHistory || at === location.href && path.endsWith('/get-node-master-max')) pageFreshAt = Date.now();
         const data = payload?.data;
         if (page.kind === 'exam' && /\/question\/getExamQuestionInfo$/.test(path) && data?.id != null)
             { const signature = questionSignature(data);
@@ -1236,7 +1320,67 @@
         log('info', 'observer.installed', { mode: 'unsafeWindow', fetch: typeof w.fetch === 'function' });
     }
 
-    function extensionAIRequest(body, key, url) {
+    const presets = {
+        siliconflow: ['SiliconFlow 硅基流动', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen3-8B'],
+        openai: ['OpenAI 官方', 'https://api.openai.com/v1', 'gpt-4o-mini'],
+        moonshot: ['Moonshot Kimi', 'https://api.moonshot.cn/v1', 'moonshot-v1-8k'],
+        glm: ['智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash'],
+        dashscope: ['阿里云百炼', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'],
+        ollama: ['本地 Ollama', 'http://127.0.0.1:11434/v1', 'qwen3:8b']
+    };
+
+    function resetModels() {
+        controls.modelRequest = null;
+        controls.modelStatus = '';
+        controls.models.replaceChildren();
+        controls.fetchModels.disabled = false;
+        controls.fetchModels.textContent = '获取模型';
+    }
+
+    async function fetchModels() {
+        const ui = controls;
+        if (ui.modelRequest || ui.provider.value !== 'custom') return;
+        resetModels();
+        const request = ui.modelRequest = {};
+        const current = () => controls === ui && ui.modelRequest === request && ui.provider.value === 'custom';
+        ui.fetchModels.disabled = true;
+        ui.modelStatus = ui.fetchModels.textContent = '获取中…';
+        ui.apiStatus.textContent = ui.modelStatus;
+        try {
+            const endpoint = resolveAIEndpoint('custom', ui.baseUrl.value);
+            const url = resolveModelsEndpoint('custom', ui.baseUrl.value);
+            const key = normalizeAPIKey(ui.key.value.trim() || apiProfile(endpoint)?.key || '');
+            let response;
+            try { response = await browserAIRequest(undefined, key, url, 'GET'); }
+            catch {
+                if (!current()) return;
+                response = await extensionAIRequest(undefined, key, url, 'GET');
+            }
+            if (!current()) return;
+            if (response.url !== url) { ui.modelStatus = '服务地址发生跳转，已放弃模型列表'; return; }
+            if (response.status !== 200) { ui.modelStatus = `获取失败（HTTP ${response.status}），请核对地址和 Key`; return; }
+            const models = parseModelsResponse(JSON.parse(response.text)).filter(id => !key || !id.includes(key));
+            for (const id of models) ui.models.append(new Option(id, id));
+            ui.modelStatus = models.length ? `已获取 ${models.length} 个模型，可在模型名中选择或输入` : '列表为空，请手动填写模型名';
+        } catch (error) {
+            if (current()) ui.modelStatus = error instanceof SyntaxError ? '模型列表格式不正确，请手动填写'
+                : '获取模型失败，请核对服务地址、Key 和网络，或手动填写模型名';
+        } finally {
+            if (current()) {
+                ui.modelRequest = null;
+                ui.fetchModels.disabled = false;
+                ui.fetchModels.textContent = '获取模型';
+                ui.apiStatus.textContent = ui.modelStatus;
+            }
+        }
+    }
+
+    function aiHeaders(method, key) {
+        return { ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+            ...(key ? { Authorization: `Bearer ${key}` } : {}) };
+    }
+
+    function extensionAIRequest(body, key, url, method = 'POST') {
         return new Promise((resolve, reject) => {
             let settled = false, request;
             const finish = (callback, value) => {
@@ -1250,8 +1394,8 @@
             }, 30000);
             try {
                 request = GM_xmlhttpRequest({
-                    method: 'POST', url, anonymous: true, redirect: 'error', timeout: 30000,
-                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, data: body,
+                    method, url, anonymous: true, redirect: 'error', timeout: 30000,
+                    headers: aiHeaders(method, key), data: body,
                     onload: response => finish(resolve, { status: response.status, text: response.responseText ?? '',
                         url: response.finalUrl ?? url }),
                     onerror: () => finish(reject, Error('request-network')),
@@ -1262,13 +1406,13 @@
         });
     }
 
-    async function browserAIRequest(body, key, url) {
+    async function browserAIRequest(body, key, url, method = 'POST') {
         if (!apiBrowserFetch) throw Error('request-unavailable');
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 30000);
         try {
             const response = await apiBrowserFetch(url, {
-                method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body, signal: controller.signal
+                method, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+                headers: aiHeaders(method, key), body, signal: controller.signal
             });
             return { status: response.status, text: await response.text(), url: response.url };
         } catch { throw Error(controller.signal.aborted ? 'request-timeout' : 'request-network'); }
@@ -2186,7 +2330,17 @@
         return null;
     }
 
-    const observedMastery = () => paper?.at === location.href ? paper.high : null;
+    const matchesObservation = at => paper?.at === at || (paper?.bootId === BOOT_AT && paper.routeKey
+        && paper.routeKey === routeIdentity(at));
+    const observedMastery = () => matchesObservation(location.href) ? paper.high : null;
+    const HISTORY_AUTO_RELOAD_MS = 10000, HISTORY_LAUNCH_RETRY_MS = 12000;
+    const filterNames = { all: '全部', required: '仅必学', elective: '仅选学' };
+    const categoryHint = '平台未标明必学或选学，已保留全部条目';
+    function taskPolicy(task, config = aiConfig()) {
+        const fixed = task && (task.active || task.paused);
+        return { target: normalizeMasteryTarget(fixed ? task.target : config.masteryTarget),
+            filter: normalizeCourseFilter(fixed ? task.courseFilter : config.courseFilter) };
+    }
 
     function mastery() {
         const observed = observedMastery();
@@ -2214,7 +2368,14 @@
         mode.textContent = same && task.paused ? '任务已暂停' : automatic.enabled ? ({ armed: '等待进入课程', running: '自动运行中', paused: '任务已暂停', completed: '本课程已结束' }[automatic.status] ?? automatic.status) : '自动模式关闭';
         mode.dataset.state = task?.paused ? 'paused' : automatic.status;
         mode.title = page.course ? `课程 ${page.course} · 班级 ${page.cls}` : '课程入口';
-        if (page.kind === 'hub') lines.push(`已发现 ${knownCourses.size} 门课程，选择课程后开始`);
+        const policy = taskPolicy(same && task);
+        $('.memory-policy', panel.shadowRoot).textContent = `达到 ${policy.target}% 或放弃后清除，暂停时保留。`;
+        if (page.kind === 'hub') {
+            const { matched, hasCategoryMeta } = filterByStudyCategory([...knownCourses.values()], policy.filter);
+            lines.push(`已发现 ${knownCourses.size} 门课程，符合筛选 ${matched.length} 门`);
+            if (knownCourses.size && !hasCategoryMeta && policy.filter !== 'all') lines.push(categoryHint);
+        }
+        if (same && (task.active || task.paused)) lines.push(`本次目标 ${policy.target}% · ${filterNames[policy.filter]}`);
         if (task && !same && (task.active || task.paused)) lines.push(task.active
             ? '另一门课程的任务仍在运行；可先暂停，再启动当前课程'
             : '另一门课程有暂停任务；启动当前课程会保留旧记录并切换');
@@ -2236,15 +2397,15 @@
             controls.testAPI.disabled = testingAPI || Boolean(task?.active) || running || batchRunning;
             controls.testAPI.textContent = testingAPI ? '连接检测中…' : '测试 API 连接';
             const apiCheck = GM_getValue('mastery-api-check', null);
-            controls.apiStatus.textContent = apiCheck
+            controls.apiStatus.textContent = controls.modelStatus || (apiCheck
                 ? `${apiCheck.ok ? '连接已通过' : '连接未通过'} · ${apiCheck.model}${apiCheck.ok ? '' : `\n${apiCheck.message}`}`
-                : '保存后可测试连接';
+                : '保存后可测试连接');
             controls.apiStatus.title = apiCheck ? `${apiCheck.message}\n配置 ${apiCheck.mark ?? '待检测'} · ${apiCheck.transport ?? '未通过'}` : '';
             controls.start.disabled = testingAPI || working || Boolean(task?.active) || Boolean(same && task?.paused && task.phase === 'submitting');
             controls.start.textContent = same && task?.paused ? '重新扫描本课程' : '开始本课程';
             if (page.kind === 'hub') {
                 controls.start.textContent = '开始所选课程';
-                controls.start.disabled ||= !knownCourses.size;
+                controls.start.disabled ||= !controls.course.value;
             }
             const resumable = task && (same || page.kind === 'hub') && (task.paused || task.active);
             controls.resume.disabled = testingAPI || working || running || batchRunning || !resumable;
@@ -2256,13 +2417,14 @@
             controls.stop.disabled = !task?.active;
             controls.stop.hidden = !task?.active;
             controls.end.hidden = !(task?.active || task?.paused);
-            const failures = same ? task.results?.filter(item => item.high < 100) ?? [] : [];
+            const failures = same ? task.results?.filter(item => item.high < normalizeMasteryTarget(task.target)) ?? [] : [];
             controls.results.textContent = failures.map(item =>
                 `${item.name} · ${item.high}% · ${item.rounds} 轮 · ${item.reason}`).join('\n');
             if (controls.plan) {
                 const plan = catalogPlan?.at === location.href ? catalogPlan : null;
                 controls.plan.textContent = plan
-                    ? `共 ${plan.total} 点 · 可计分 ${plan.points.length} · 免考/无掌握度指示 ${plan.excluded.length} · 未满 ${plan.pending.length}\n`
+                    ? `共 ${plan.total} 点 · 可计分 ${plan.points.length} · 免考/无掌握度指示 ${plan.excluded.length} · ${plan.target === 100 ? '未满' : `未达 ${plan.target}%`} ${plan.pending.length}\n`
+                        + (plan.filter !== 'all' ? (plan.hasCategoryMeta ? `${filterNames[plan.filter]} · 跳过 ${plan.skipped.length} 个点` : categoryHint) + '\n' : '')
                         + (plan.problems.length ? `另有 ${plan.problems.length} 个异常条目，见日志\n` : '')
                         + plan.pending.map(point => `${point.name} · ${point.high}%`).join('\n')
                     : '进入课程知识点目录后自动扫描';
@@ -2297,6 +2459,8 @@
         return cardCatalog(all('.item-content[id^="knowledgeId-"]').map(card => {
             const gauge = $('.item-top-right', card);
             return { point: card.id.slice('knowledgeId-'.length), name: $('.item-title', card)?.textContent,
+                ...card.dataset, badgeText: all('[class*="tag"],[class*="label"],[class*="badge"],[class*="category"]', card)
+                    .map(el => el.textContent).join(' ') || card.textContent,
                 hasMastery: Boolean(gauge), masteryText: $('.item-top-right-svg', card)?.textContent ?? gauge?.textContent,
                 masteryLabel: /掌握度/.test($('.item-top-right-text', card)?.textContent ?? '') };
         }));
@@ -2304,7 +2468,10 @@
 
     function scanCatalog(force = false) {
         if (view().kind !== 'course') { catalogPlan = null; return null; }
-        if (!force && Date.now() - lastCatalogScan < 700 && catalogPlan?.at === location.href) return catalogPlan;
+        const task = readTask();
+        const { target, filter } = taskPolicy(task && sameCourse(task, view()) && task);
+        if (!force && Date.now() - lastCatalogScan < 700 && catalogPlan?.at === location.href
+            && target === catalogPlan.target && filter === catalogPlan.filter) return catalogPlan;
         lastCatalogScan = Date.now();
         const dom = readCardCatalog();
         const hasApi = catalog?.at === location.href;
@@ -2319,7 +2486,7 @@
         const points = new Map((api?.points ?? []).map(point => [point.point, point]));
         for (const point of dom.points) {
             const previous = points.get(point.point);
-            points.set(point.point, previous ? { ...previous, name: point.name, high: Math.max(previous.high, point.high) } : point);
+            points.set(point.point, previous ? { ...point, ...previous, name: point.name, high: Math.max(previous.high, point.high) } : point);
         }
         const apiChecks = api?.checks ?? [];
         const allIds = new Set([...dom.allIds, ...apiChecks.map(entry => entry.point).filter(isId)]);
@@ -2328,16 +2495,18 @@
         const domIds = new Set([...dom.points.map(point => point.point), ...dom.excluded]);
         const problems = [...dom.problems.filter(entry => !points.has(entry.point)),
             ...apiChecks.filter(entry => entry.status === 'invalid' && !domIds.has(entry.point))];
-        const sorted = [...points.values()].sort((a, b) => b.high - a.high);
-        const pending = sorted.filter(point => point.high < 100);
+        const { matched: sorted, skipped, hasCategoryMeta } = filterByStudyCategory([...points.values()], filter);
+        sorted.sort((a, b) => b.high - a.high);
+        const pending = sorted.filter(point => point.high < target);
         const source = api ? (dom.total ? 'api+dom' : 'api') : 'dom';
-        const signature = JSON.stringify([location.href, sorted.map(point => [point.point, point.high]), excluded, problems]);
+        const signature = JSON.stringify([location.href, target, filter, skipped.length, sorted.map(point => [point.point, point.high, point.studyCategory]), excluded, problems]);
         if (signature !== catalogPlanSignature) {
             catalogPlanSignature = signature; catalogPlanChanged = Date.now();
-            log('info', 'catalog.plan', { source, total: allIds.size, graded: sorted.length,
+            if (filter !== 'all' && !hasCategoryMeta && sorted.length) log('warn', 'catalog.no-category', { message: categoryHint });
+            log('info', 'catalog.plan', { source, target, filter, skipped: skipped.length, total: allIds.size, graded: sorted.length,
                 excluded: excluded.length, pending: pending.length, unresolved: problems.length });
         }
-        catalogPlan = { at: location.href, points: sorted, pending, excluded, problems, total: allIds.size, source,
+        catalogPlan = { target, filter, skipped, hasCategoryMeta, at: location.href, points: sorted, pending, excluded, problems, total: allIds.size, source,
             ready: Boolean(api) || (document.readyState !== 'loading' && Date.now() - catalogPlanChanged >= 800) };
         return catalogPlan;
     }
@@ -2350,21 +2519,29 @@
         for (const anchor of all('a[href]')) {
             try {
                 const target = route(new URL(anchor.getAttribute('href'), location.href).href);
-                if (target?.course && target.cls && target.kind !== 'exam')
-                    knownCourses.set(`${target.course}:${target.cls}`, { course: target.course, cls: target.cls,
-                        name: norm(anchor.textContent).slice(0, 80) || target.course });
+                if (target?.course && target.cls && target.kind !== 'exam') {
+                    const key = `${target.course}:${target.cls}`, previous = knownCourses.get(key);
+                    const card = anchor.closest('.course-card,.course-item') ?? anchor;
+                    knownCourses.set(key, { course: target.course, cls: target.cls,
+                        name: norm(anchor.textContent).slice(0, 80) || target.course,
+                        ...categoryFields({ ...card.dataset, ...anchor.dataset, badgeText: card.textContent }), ...previous });
+                }
             } catch { /* A malformed link is recorded in the DOM snapshot. */ }
         }
-        if (controls?.course && controls.course.dataset.count !== String(knownCourses.size)) {
+        const filter = normalizeCourseFilter(aiConfig().courseFilter);
+        const { matched, hasCategoryMeta } = filterByStudyCategory([...knownCourses.values()], filter);
+        const signature = JSON.stringify([filter, matched]);
+        if (controls?.course && controls.course.dataset.signature !== signature) {
             const selected = controls.course.value;
             controls.course.replaceChildren();
-            for (const [key, course] of knownCourses) {
+            for (const course of matched) {
+                const key = `${course.course}:${course.cls}`;
                 const option = document.createElement('option'); option.value = key; option.textContent = `${course.name} (${course.cls})`;
                 controls.course.append(option);
             }
-            if (knownCourses.has(selected)) controls.course.value = selected;
-            controls.course.dataset.count = String(knownCourses.size);
-            log('info', 'courses.links-scanned', { count: knownCourses.size });
+            if (all('option', controls.course).some(option => option.value === selected)) controls.course.value = selected;
+            controls.course.dataset.signature = signature;
+            log('info', 'courses.links-scanned', { count: knownCourses.size, matched: matched.length, filter, hasCategoryMeta });
         }
     }
 
@@ -2497,13 +2674,19 @@
 
     const readTask = () => {
         const stored = GM_getValue('mastery-task', null), task = upgradeTask(stored);
-        if (task !== stored) GM_setValue('mastery-task', task);
+        if (task !== stored && !unrelatedPage()) GM_setValue('mastery-task', task);
         return task;
     };
     const writeTask = task => {
         const previous = readTask();
         if (task.paused && (!previous?.paused || previous.id !== task.id)) task = { ...task, pauseId: crypto.randomUUID() };
+        if (unrelatedPage()) return;
         GM_setValue('mastery-task', task);
+        if (!task.active) {
+            syncKeepAlive(false);
+            if (previous?.active && previous.id === task.id && !task.cancelled)
+                desktopNotice(task.paused ? '任务已暂停，请查看面板中的原因。' : '本次课程队列已结束，请查看达标记录。');
+        }
         if (!previous || previous.id !== task.id || previous.phase !== task.phase || previous.active !== task.active || previous.index !== task.index)
             log('info', 'task.state', { id: task.id, phase: task.phase, active: task.active, paused: task.paused,
                 course: task.course, cls: task.cls, point: task.queue?.[task.index]?.point, index: task.index,
@@ -2659,7 +2842,8 @@
 
     function saveSettings() {
         const model = controls.model.value.trim();
-        if (!controls.limit.reportValidity()) return null;
+        if (!controls.limit.reportValidity() || !controls.masteryTarget.reportValidity()) return null;
+        resetModels();
         if (!/^[^\s\x00-\x1f\x7f]{1,200}$/.test(model)) {
             setMessage('请填写 API 支持的模型名');
             controls.model.focus();
@@ -2667,6 +2851,8 @@
         }
         const previous = aiConfig();
         const settings = { ...previous, provider: controls.provider.value, baseUrl: controls.baseUrl.value.trim(), model,
+            masteryTarget: normalizeMasteryTarget(controls.masteryTarget.value), courseFilter: normalizeCourseFilter(controls.courseFilter.value),
+            keepAlive: controls.keepAlive.checked, desktopNotify: controls.desktopNotify.checked,
             guessFallback: controls.guessFallback.checked, limit: Number(controls.limit.value),
             localLogs: controls.localLogs.checked, localDebug: controls.localDebug.checked };
         let endpoint;
@@ -2707,7 +2893,13 @@
         const page = view();
         const settings = options.automatic ? aiConfig() : saveSettings();
         if (!page || !settings) return;
+        const target = normalizeMasteryTarget(settings.masteryTarget), courseFilter = normalizeCourseFilter(settings.courseFilter);
         const selected = options.target ?? (page.kind === 'hub' ? knownCourses.get(controls.course.value) : page);
+        const course = selected && knownCourses.get(`${selected.course}:${selected.cls}`);
+        const choices = filterByStudyCategory([...knownCourses.values()], courseFilter);
+        if (selected && (course ? !choices.matched.includes(course) : selected.studyCategory && !matchesCourseFilter(selected, courseFilter))) {
+            setMessage('当前课程不符合所选筛选条件'); return;
+        }
         if (!selected?.course || !selected.cls) {
             log('warn', 'task.no-course', { kind: page.kind, discovered: knownCourses.size });
             setMessage('未识别到可启动课程，请先进入具体课程或导出当前页面诊断包'); return;
@@ -2724,7 +2916,7 @@
         clearPointMemory('new-task'); cancel = false;
         const task = {
             id: crypto.randomUUID(), course: selected.course, cls: selected.cls, active: true, paused: false,
-            memoryVersion: 2,
+            target, courseFilter, memoryVersion: 2,
             phase: 'catalog', actor: page.kind === 'course' ? DOCUMENT_ID : null,
             enteredAfter: page.kind === 'course' ? 0 : Date.now(), lease: Date.now() + 4000, expires: Date.now() + 60000,
             limit: settings.limit ?? 10, queue: null, index: 0, results: [], message: '读取本课程知识点目录',
@@ -2769,7 +2961,7 @@
             clearQuestions(); sheet = paper = grade = null;
             location.assign(resumeUrl);
         } else if (page.kind === 'history' && ['learn', 'verify'].includes(destination.phase) && observedMastery() === null) {
-            log('info', 'mastery.reload-on-resume', { status: paper?.at === location.href ? paper.status : 'not-observed' });
+            log('info', 'mastery.reload-on-resume', { status: matchesObservation(location.href) ? paper.status : 'not-observed' });
             flushLogs();
             location.reload();
         } else if (destination.phase === 'preview' && (!grade || grade.blocked || grade.conflicts)) {
@@ -2781,7 +2973,8 @@
         const point = task.queue[task.index];
         const results = [...task.results, { ...point, high, reason }];
         const next = task.index + 1;
-        clearPointMemory(high >= 100 ? 'mastery-100' : 'point-abandoned');
+        const target = normalizeMasteryTarget(task.target);
+        clearPointMemory(high >= target ? (target === 100 ? 'mastery-100' : 'mastery-target') : 'point-abandoned');
         const cleared = { answered: [], examKey: null, examUrl: null, paperInstance: null, submissionId: null,
             count: null, answerRecovery: null, skipQuestion: null };
         if (task.stopAfter && next >= task.stopAfter && next < task.queue.length) {
@@ -2790,12 +2983,12 @@
             return;
         }
         if (next === task.queue.length) {
-            const unresolved = results.filter(item => item.high < 100).length;
+            const unresolved = results.filter(item => item.high < target).length;
             const catalogUnresolved = task.catalogUnresolved?.length ?? 0;
             updateTask(task, { ...cleared, active: false, paused: false, actor: null, results, index: next,
                 message: unresolved || catalogUnresolved
                     ? `课程队列结束，${unresolved} 个点仍未达标，${catalogUnresolved} 个目录条目尚未确认，记录见下方`
-                    : '本次扫描的知识点已全部达到 100%' });
+                    : `本次扫描的知识点已全部达到 ${target}%` });
             return;
         }
         taskNavigate(task, { ...cleared, results, index: next, phase: 'learn' },
@@ -2909,13 +3102,74 @@
         if (updateTask(task, { confirms: task.confirms + 1, lastConfirm: Date.now() })) buttons[0].click();
     }
 
+    let heartbeat = null, keepAliveUnsupported = false, pageHidden = false, captchaShown = false;
+    function safeRefresh() {
+        if (pageHidden) return;
+        try { refresh(); } catch (error) { waitFor('panel-refresh-failed', { message: error.message }); }
+    }
+    function syncKeepAlive(shouldRun) {
+        if (!shouldRun || pageHidden) {
+            heartbeat?.terminate();
+            heartbeat = null;
+            return;
+        }
+        if (heartbeat || keepAliveUnsupported) return;
+        let url;
+        try {
+            url = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),1000)'], { type: 'text/javascript' }));
+            const worker = heartbeat = new Worker(url);
+            worker.onmessage = () => { if (worker === heartbeat) safeRefresh(); };
+            worker.onerror = event => {
+                event.preventDefault();
+                if (heartbeat !== worker) return;
+                keepAliveUnsupported = true;
+                syncKeepAlive(false);
+            };
+        } catch {
+            keepAliveUnsupported = true;
+            syncKeepAlive(false);
+        } finally { if (url) URL.revokeObjectURL(url); }
+    }
+
+    function desktopNotice(text) {
+        if (!aiConfig().desktopNotify) return;
+        const title = '智慧树 · 掌握度助手';
+        const fallback = () => {
+            try {
+                if (typeof Notification !== 'undefined' && Notification.permission === 'granted')
+                    new Notification(title, { body: text });
+            } catch { /* Notifications are optional. */ }
+        };
+        try {
+            if (typeof GM_notification === 'function') {
+                Promise.resolve(GM_notification({ title, text, timeout: 8000 })).catch(fallback);
+                return;
+            }
+        } catch { /* Try the browser permission already granted by the user. */ }
+        fallback();
+    }
+
+    function retryLaunch(task, page) {
+        const current = task.queue?.[task.index];
+        if (task.phase !== 'exam' || page.kind !== 'history' || !sameCourse(task, page)
+            || current?.point !== page.point || task.examKey || task.examUrl || !task.launchedAt
+            || Date.now() - task.launchedAt < HISTORY_LAUNCH_RETRY_MS) return null;
+        const key = `${page.point}:${current.rounds}`, retries = task.historyLaunchRetries?.[key] ?? 0;
+        const buttons = findVisible(HS);
+        if (retries >= 2 || buttons.length !== 1 || buttons[0].matches(':disabled,[aria-disabled=true]')
+            || findVisible('.el-loading-mask').length) return null;
+        return { key, attempt: retries + 1, button: buttons[0] };
+    }
+
     async function driveTask() {
         if (working) return;
         let task = readTask();
         const page = view();
+        const initialRoute = routeIdentity(location.href);
         if (!task?.active || !page) return;
         if (task.answerRecovery?.nextAt > Date.now()) return;
-        if (!eligible(task, page)) {
+        const retry = retryLaunch(task, page);
+        if (!eligible(task, page) && !retry) {
             waitFor('page-does-not-match-task', { phase: task.phase, kind: page.kind, course: page.course,
                 expectedCourse: task.course, expectedPoint: task.queue?.[task.index]?.point,
                 freshPage: pageFreshAt >= (task.enteredAfter ?? 0) });
@@ -2927,9 +3181,23 @@
         working = true;
         try {
             task = await claimTask(task);
-            if (!task) return;
+            if (!task || pageHidden || routeIdentity(location.href) !== initialRoute) return;
             if (findVisible('.yidun_popup,.geetest_panel').length) {
+                if (!captchaShown) desktopNotice('请回到课程页面，手动完成验证码。');
+                captchaShown = true;
                 updateTask(task, { expires: Date.now() + 60000, message: '请在平台完成验证码，完成后自动接续' });
+                return;
+            }
+            captchaShown = false;
+            if (retry) {
+                const next = retryLaunch(task, view());
+                if (next && next.key === retry.key && next.attempt === retry.attempt
+                    && transition(task, { historyLaunchRetries: { ...task.historyLaunchRetries, [next.key]: next.attempt },
+                        launchedAt: Date.now(), message: '历史页未成功跳转练习，正在自动重试进入…' })) {
+                    log('warn', 'history.launch-retry', { point: page.point, round: task.queue[task.index].rounds, attempt: next.attempt });
+                    flushLogs();
+                    next.button.click();
+                }
                 return;
             }
             if (['learn', 'verify'].includes(task.phase) && page.kind === 'learn') {
@@ -2950,27 +3218,43 @@
                 log('info', 'catalog.validated', { source: plan.source, graded: points.length, exempt, unresolved: plan.problems.length });
                 if (plan.problems.length && !plan.pending.length)
                     throw Error(`目录中仍有无法确认的条目：${plan.problems[0].reason}，具体字段已写入日志`);
+                if (!points.length && plan.skipped.length) {
+                    updateTask(task, { active: false, paused: false, queue: [], actor: null,
+                        message: `没有符合“${filterNames[plan.filter]}”的可计分知识点，跳过 ${plan.skipped.length} 个点` });
+                    return;
+                }
                 if (!points.length && exempt) {
                     updateTask(task, { active: false, paused: false, queue: [], actor: null,
                         message: `目录中 ${exempt} 个条目标为免考，没有可计入掌握度的知识点` });
                     return;
                 }
                 if (!points.length) throw Error('当前课程目录没有返回可识别的掌握度知识点');
-                const queue = points.filter(point => point.high < 100);
+                const queue = [...plan.pending];
                 if (task.preferredPoint) queue.sort((a, b) => Number(b.point === task.preferredPoint) - Number(a.point === task.preferredPoint));
                 if (!queue.length) {
-                    updateTask(task, { active: false, queue: [], actor: null, message: '课程目录中的知识点均为 100%' });
+                    updateTask(task, { active: false, queue: [], actor: null, message: plan.target === 100 ? '课程目录中的知识点均为 100%' : `课程目录中的知识点均已达到 ${plan.target}%` });
                     return;
                 }
                 enterPoint(task, queue[0], { queue, index: 0, phase: 'learn', catalogUnresolved: plan.problems,
-                    catalogSource: plan.source, message: `发现 ${queue.length} 个未满知识点，跳过 ${exempt} 个免考/无评分点，开始逐点处理` });
+                    catalogSource: plan.source, message: `发现 ${queue.length} 个未达 ${plan.target}% 的知识点，跳过 ${exempt} 个免考/无评分点，开始逐点处理` });
                 return;
             }
             const current = task.queue[task.index];
             if (['learn', 'verify'].includes(task.phase)) {
                 const high = observedMastery();
                 if (high === null) {
-                    const observation = paper?.at === location.href ? paper : null;
+                    const observation = matchesObservation(location.href) ? paper : null;
+                    const reloadKey = `${current.point}:${current.rounds}`;
+                    const count = task.historyAutoReloads?.[reloadKey] ?? 0;
+                    if (page.kind === 'history' && observation?.status !== 'invalid' && document.readyState === 'complete'
+                        && Date.now() - pageFreshAt >= HISTORY_AUTO_RELOAD_MS && count < 1
+                        && transition(task, { historyAutoReloads: { ...task.historyAutoReloads, [reloadKey]: count + 1 },
+                            message: '历史页未捕获到掌握度响应，正在自动重载恢复…' })) {
+                        log('warn', 'mastery.auto-reload', { point: current.point, round: current.rounds, attempt: count + 1 });
+                        flushLogs();
+                        location.reload();
+                        return;
+                    }
                     waitFor(observation?.status === 'invalid' ? 'mastery-response-invalid' : 'mastery-response-missing',
                         { status: observation?.status ?? 'not-observed', source: observation?.source });
                     return;
@@ -2978,7 +3262,8 @@
                 const queue = task.queue.map((point, i) => i === task.index ? { ...point, high } : point);
                 task = updateTask(task, { queue });
                 if (!task) return;
-                if (high >= 100) return finishPoint(task, high, '平台已确认 100%');
+                const target = normalizeMasteryTarget(task.target);
+                if (high >= target) return finishPoint(task, high, `平台已确认 ${high}%`);
                 if (current.rounds >= task.limit) return finishPoint(task, high, `达到 ${task.limit} 轮上限`);
                 if (page.kind !== 'history') throw Error('当前不是掌握度提升页面');
                 if (updateTask(task, { phase: 'history', message: '准备进入掌握度练习' })) return;
@@ -3105,16 +3390,75 @@
         finally { debugBusy = false; }
     }
 
+    const ocsRules = ['masteryHistory', 'examPreview', 'point'].map(path => `https://${LEARN_HOST}/${path}/*`)
+        .concat(`https://${EXAM_HOST}/studentReviewTestOrExam/*`).join('\n');
+    let ignoreOCS = false;
+    function detectOCSConflict() {
+        const other = $('#ocs-panel,.ocs-panel,.ocs-container,ocs-root,[id^="ocs-"]');
+        return Boolean(other && !panel.contains(other));
+    }
+
+    async function copyOCSRules(shadow) {
+        const hint = $('.ocs-result', shadow);
+        hint.textContent = '已复制，请粘贴到 OCS 的用户排除规则';
+        try { await navigator.clipboard.writeText(ocsRules); return; } catch { /* Try the manager. */ }
+        try {
+            if (typeof GM_setClipboard === 'function') { await GM_setClipboard(ocsRules, 'text'); return; }
+        } catch { /* Fall back to a selectable text area. */ }
+        const field = $('.ocs-rules', shadow);
+        field.value = ocsRules;
+        field.hidden = false;
+        field.select();
+        try { if (document.execCommand('copy')) { field.hidden = true; return; } } catch { /* Keep selection. */ }
+        hint.textContent = '复制受限，请手动复制下方规则';
+    }
+
+    function savePolicy(event) {
+        const ui = controls;
+        if (!ui.masteryTarget.reportValidity()) {
+            ui.masteryTarget.value = normalizeMasteryTarget(aiConfig().masteryTarget);
+            setMessage('目标掌握度需要填写 1–100 的整数，已恢复原值');
+            return;
+        }
+        const settings = { ...aiConfig(), masteryTarget: normalizeMasteryTarget(ui.masteryTarget.value),
+            courseFilter: normalizeCourseFilter(ui.courseFilter.value), keepAlive: ui.keepAlive.checked,
+            desktopNotify: ui.desktopNotify.checked };
+        GM_setValue('mastery-ai', settings);
+        if (!settings.keepAlive) syncKeepAlive(false);
+        if (event?.target === ui.desktopNotify && settings.desktopNotify && typeof GM_notification !== 'function') {
+            try {
+                if (typeof Notification !== 'undefined' && Notification.permission === 'default')
+                    Promise.resolve(Notification.requestPermission()).catch(() => {});
+            } catch { /* Denial does not affect tasks. */ }
+        }
+        if (view().kind === 'course') scanCatalog(true);
+        if (view().kind === 'hub') scanCourseLinks();
+        const task = readTask();
+        ui.policyStatus.textContent = task?.active || task?.paused ? '已保存。目标与筛选在下次新建任务时生效。' : '已保存，扫描结果已更新';
+        renderStatus();
+    }
+
     function refresh() {
+        if (unrelatedPage()) {
+            syncKeepAlive(false);
+            panel?.remove();
+            routeStamp = '';
+            return;
+        }
         if (!document.body) return;
         if (lastHref !== location.href) {
             log('info', 'navigation.route-changed', { from: safeUrl(lastHref), to: safeUrl(location.href), detected: view() });
+            if (routeIdentity(lastHref) !== routeIdentity(location.href)) {
+                pageFreshAt = Date.now();
+                if (paper && !matchesObservation(location.href)) paper = null;
+            }
             lastHref = location.href;
-            pageFreshAt = Date.now();
         }
         const page = view();
         if (window.top !== window) { void driveTask(); sendLocalLogs(); return; }
         const retainedTask = readTask();
+        syncKeepAlive(Boolean(retainedTask?.active && sameCourse(retainedTask, page)
+            && !['hub', 'course-entry'].includes(page.kind) && aiConfig().keepAlive !== false));
         if (page.kind === 'exam' && retainedTask && (retainedTask.active || retainedTask.paused)
             && sameCourse(retainedTask, page) && page.point === retainedTask.queue?.[retainedTask.index]?.point
             && ['exam', 'answering'].includes(retainedTask.phase)
@@ -3176,11 +3520,29 @@
                 summary { display:flex; align-items:center; justify-content:space-between; list-style:none; cursor:pointer; font-size:13px; font-weight:500; }
                 summary::-webkit-details-marker { display:none; }summary:after { content:'›'; font-size:19px; color:#81818c; line-height:1; }
                 details[open]>summary:after { transform:rotate(90deg); }[hidden] { display:none !important; }
-                @media(max-width:440px) { button { min-height:40px; }.collapse { min-height:30px; }.content { padding:14px; } }
+                .content { overflow-wrap:anywhere; }
+                .content :is(input,select,button,textarea) { min-width:0; max-width:100%; }
+                button:not(:disabled):active { background:#e7e7eb; box-shadow:inset 0 1px 3px #0002; }
+                .preset-chips,.model-row { display:grid; gap:5px; margin-top:6px; }
+                .preset-chips { grid-template-columns:repeat(6,minmax(0,1fr)); }
+                .preset-chips button { padding:4px 0; font-size:12px; }
+                .preset-chips [aria-pressed=true] { background:#303035; border-color:#303035; color:white; }
+                .model-row { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+                .model-row input { margin:0; }
+                .ocs-banner { padding:10px; margin-bottom:12px; border:1px solid #ead4ad; background:#fff8eb; border-radius:10px; color:#704615; font-size:13px; }
+                .ocs-rules { width:100%; font:12px/1.5 monospace; }
+                .policy-status,.ocs-result { display:block; margin-top:6px; }
+                @media(max-width:360px) { .preset-chips { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+                @media(max-width:440px) { button { min-height:44px; }.collapse { min-height:30px; }.content { padding:14px; } }
             </style>
             <div class="box" role="region" aria-label="掌握度助手">
               <header><span class="drag-grip" aria-hidden="true"></span><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><strong title="内部版本 ${VERSION} · ${BUILD}">掌握度助手 <small>v${VERSION}</small></strong><button type="button" class="collapse" aria-expanded="true">收起</button></header>
               <div class="content">
+                <div class="ocs-banner" hidden>
+                  检测到 OCS 面板。若两个脚本同时操作练习，请在 OCS 中排除以下页面。
+                  <div class="row"><button type="button" class="copy-ocs">复制 OCS 排除规则</button><button type="button" class="ignore-ocs">忽略</button></div>
+                  <small role="status" class="ocs-result"></small><textarea class="ocs-rules" aria-label="OCS 排除规则" rows="5" readonly hidden></textarea>
+                </div>
                 <div class="mode-label"></div>
                 <div class="status" role="status" aria-live="polite"></div>
                 <div class="memory-summary"></div><small class="memory-policy">达到 100% 或放弃后清除，暂停时保留。</small>
@@ -3190,10 +3552,13 @@
                 <details class="settings"><summary>API 与重试设置</summary>
                   <form>
                     <label>接口类型<select name="provider"><option value="deepseek">DeepSeek 官方</option><option value="custom">OpenAI 兼容 / 自定义中转站</option></select></label>
+                    <label class="preset-row" hidden>快捷服务商预设<select name="apiPreset"><option value="">手动填写</option></select></label>
                     <label>服务地址<input name="baseUrl" type="url" placeholder="https://example.com/v1" autocomplete="off"></label>
                     <small class="endpoint-preview"></small>
                     <label>API Key<input name="key" type="password" autocomplete="new-password"></label>
-                    <label>模型名<input name="model" type="text" placeholder="填写服务商提供的模型名称" autocomplete="off"></label>
+                    <label for="zhs-model">模型名</label>
+                    <div class="model-row"><input id="zhs-model" name="model" type="text" list="zhs-model-list" placeholder="填写服务商提供的模型名称" autocomplete="off"><button type="button" class="fetch-models" hidden>获取模型</button></div>
+                    <datalist id="zhs-model-list"></datalist>
                     <label>每个知识点最多尝试次数
                       <input name="limit" type="number" value="10" min="1" max="10" step="1" required></label>
                     <label><input name="guessFallback" type="checkbox">AI 无法作答时尝试选择题答案，交卷后收集解析</label>
@@ -3206,7 +3571,13 @@
                   <small>Key 按地址保存在本机，题目发送至所选接口。</small>
 
                 </details>
-                <details class="task-settings"><summary>跳题与脚本更新</summary>
+                <details class="task-settings"><summary><span>阈值、筛选、<span>跳题与脚本更新</span></span></summary>
+                  <label>目标掌握度阈值（%）<input name="masteryTarget" type="number" min="1" max="100" step="1" value="100" required></label>
+                  <div class="preset-chips" role="group" aria-label="快捷目标"></div>
+                  <label>课程 / 知识点筛选<select name="courseFilter"><option value="all">必学 + 选学（全部）</option><option value="required">仅必学</option><option value="elective">仅选学</option></select></label>
+                  <label><input name="keepAlive" type="checkbox">后台防冻结保活</label>
+                  <label><input name="desktopNotify" type="checkbox">任务暂停、验证码或完成时发送桌面提醒</label>
+                  <small class="policy-status" role="status"></small>
                   <label><input name="deferUnanswered" type="checkbox">暂缓无法作答或无法稳定选填的题</label>
                   <small>继续处理原卷其他题。交卷前暂停，可继续任务重新尝试暂缓题。</small>
                   <label><input name="autoRelease" type="checkbox">打开页面时自动检查 GitHub 更新（每天最多一次）</label>
@@ -3229,6 +3600,10 @@
             buttonBar = $('.actions', shadow);
             const config = aiConfig();
             controls = {
+                apiPreset: $('[name=apiPreset]', shadow), fetchModels: $('.fetch-models', shadow), models: $('#zhs-model-list', shadow),
+                masteryTarget: $('[name=masteryTarget]', shadow), courseFilter: $('[name=courseFilter]', shadow),
+                keepAlive: $('[name=keepAlive]', shadow), desktopNotify: $('[name=desktopNotify]', shadow),
+                policyStatus: $('.policy-status', shadow), ocs: $('.ocs-banner', shadow),
                 model: $('input[name=model]', shadow), key: $('input[name=key]', shadow),
                 provider: $('select[name=provider]', shadow), baseUrl: $('input[name=baseUrl]', shadow),
                 endpointPreview: $('.endpoint-preview', shadow),
@@ -3246,6 +3621,28 @@
             controls.releaseStatus = $('.release-status', shadow);
             controls.releaseInstall = $('.release-install', shadow);
             controls.checkRelease.onclick = () => void checkGitHubRelease(true);
+            $('.copy-ocs', shadow).onclick = () => void copyOCSRules(shadow);
+            $('.ignore-ocs', shadow).onclick = () => { ignoreOCS = true; controls.ocs.hidden = true; };
+            controls.masteryTarget.value = normalizeMasteryTarget(config.masteryTarget);
+            controls.courseFilter.value = normalizeCourseFilter(config.courseFilter);
+            controls.keepAlive.checked = config.keepAlive !== false;
+            controls.desktopNotify.checked = config.desktopNotify === true;
+            for (const input of [controls.masteryTarget, controls.courseFilter, controls.keepAlive, controls.desktopNotify])
+                input.addEventListener('change', savePolicy);
+            const chips = $('.preset-chips', shadow);
+            const markTarget = () => {
+                for (const chip of chips.children) chip.setAttribute('aria-pressed', String(chip.value === controls.masteryTarget.value));
+            };
+            for (const target of [60, 70, 80, 90, 95, 100]) {
+                const chip = addButton(`${target}%`, () => {
+                    controls.masteryTarget.value = target;
+                    savePolicy();
+                    markTarget();
+                }, chips);
+                chip.value = target;
+            }
+            controls.masteryTarget.addEventListener('change', markTarget);
+            markTarget();
             const defer = $('input[name=deferUnanswered]', shadow);
             defer.checked = GM_getValue('mastery-defer-unanswered', false) === true;
             defer.onchange = () => GM_setValue('mastery-defer-unanswered', defer.checked);
@@ -3282,13 +3679,40 @@
             controls.baseUrl.addEventListener('input', resetVisionDraft);
             controls.model.addEventListener('input', resetVisionDraft);
             syncVisionDraft();
+            const matchPreset = () => {
+                controls.apiPreset.value = Object.keys(presets).find(key => presets[key][1] === controls.baseUrl.value.trim().replace(/\/+$/, '')) ?? '';
+            };
+            for (const [key, [label]] of Object.entries(presets)) controls.apiPreset.add(new Option(label, key));
+            matchPreset();
+            controls.fetchModels.onclick = fetchModels;
+            controls.key.addEventListener('input', resetModels);
+            controls.apiPreset.onchange = () => {
+                const preset = presets[controls.apiPreset.value];
+                if (!preset) { controls.baseUrl.focus(); return; }
+                const [, url, model] = preset;
+                let previous;
+                try { previous = resolveAIEndpoint('custom', controls.baseUrl.value); } catch { /* empty draft */ }
+                if (previous !== resolveAIEndpoint('custom', url)) controls.key.value = '';
+                controls.baseUrl.value = url;
+                resetVisionDraft();
+                resetModels();
+                renderEndpointDraft('always');
+                if (!controls.model.value) controls.model.value = model;
+            };
             renderEndpointDraft();
             controls.provider.addEventListener('change', () => {
                 controls.baseUrl.value = controls.provider.value === 'deepseek' ? 'https://api.deepseek.com' : GM_getValue('mastery-ai-custom-url', '');
                 controls.key.value = '';
+                resetModels();
+                matchPreset();
                 renderEndpointDraft('always');
             });
-            controls.baseUrl.addEventListener('input', () => renderEndpointDraft());
+            controls.baseUrl.addEventListener('input', () => {
+                controls.key.value = '';
+                resetModels();
+                matchPreset();
+                renderEndpointDraft();
+            });
             controls.baseUrl.addEventListener('change', () => renderEndpointDraft('known'));
             $('.settings', shadow).open = !config.key;
             $('form', shadow).addEventListener('submit', event => { event.preventDefault(); saveSettings(); });
@@ -3304,6 +3728,7 @@
                     GM_setValue('mastery-ai', { ...aiConfig(), key: '' });
                 GM_setValue('mastery-api-check', null);
                 controls.key.value = '';
+                resetModels();
                 renderEndpointDraft();
                 setMessage('Key 已从脚本存储中清除');
             });
@@ -3350,7 +3775,7 @@
             addButton('扫描待处理知识点', () => {
                 if (view().kind !== 'course') { setMessage('请进入课程知识点目录后扫描'); return; }
                 const plan = scanCatalog(true);
-                setMessage(plan ? `已发现 ${plan.total} 个知识点，其中 ${plan.pending.length} 个未满分` : '页面目录尚未加载完成');
+                setMessage(plan ? `已发现 ${plan.total} 个知识点，其中 ${plan.pending.length} 个未达 ${plan.target}%` : '页面目录尚未加载完成');
             }, $('.scan-actions', shadow));
             addButton('采集当前页面', captureSnapshot, $('.diagnostic-actions', shadow));
             addButton('连接本机调试', () => {
@@ -3370,6 +3795,7 @@
             log('info', 'panel.mounted', { kind: page.kind });
         }
         if (page.kind === 'course') scanCatalog();
+        controls.ocs.hidden = ignoreOCS || !detectOCSConflict();
         if (Date.now() - lastCourseScan > 2000) { lastCourseScan = Date.now(); scanCourseLinks(); }
         if (Date.now() - lastPulse > 10000) {
             lastPulse = Date.now();
@@ -3423,7 +3849,8 @@
     addEventListener('error', event => log('error', 'runtime.error', { message: event.message,
         source: event.filename ? safeUrl(event.filename) : '', line: event.lineno }));
     addEventListener('unhandledrejection', event => log('error', 'runtime.rejection', { message: String(event.reason?.message ?? event.reason) }));
-    addEventListener('pagehide', flushLogs);
+    addEventListener('pagehide', () => { pageHidden = true; syncKeepAlive(false); flushLogs(); });
+    addEventListener('pageshow', () => { pageHidden = false; });
     document.addEventListener('visibilitychange', () => void checkGitHubRelease());
     addEventListener('resize', () => {
         if (!panel || panel.style.left === '') return;
@@ -3439,5 +3866,5 @@
         userAgent: navigator.userAgent, topFrame: window.top === window });
     try { installObservers(); }
     catch (error) { message = '无法读取页面响应，请刷新页面并确认 Tampermonkey 已启用'; log('error', 'observer.failed', { message: error.message }); }
-    setInterval(() => { try { refresh(); } catch (error) { waitFor('panel-refresh-failed', { message: error.message }); } }, 400);
+    setInterval(safeRefresh, 400);
 })();
