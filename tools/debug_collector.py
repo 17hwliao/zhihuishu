@@ -20,7 +20,7 @@ EVENT_FIELDS = {'version', 'build', 'kind', 'task', 'id', 'phase', 'point', 'rou
                 'fingerprint', 'verdict', 'reason', 'attempt', 'attempts', 'count', 'confirmed', 'total', 'status',
                 'ok', 'result', 'model', 'transport', 'method', 'mode', 'active', 'paused', 'course', 'cls',
                 'index', 'limit', 'duplicate', 'conflicts', 'elements', 'dropped', 'actions', 'direction', 'page',
-                'target', 'filter', 'skipped', 'matched', 'hasCategoryMeta'}
+                'target', 'filter', 'skipped', 'matched', 'hasCategoryMeta', 'pacing'}
 
 
 def operational_event(event):
@@ -228,13 +228,23 @@ class Handler(BaseHTTPRequestHandler):
         return not self.headers.get('Origin') and secrets.compare_digest(
             self.headers.get('X-Zhihuishu-Control', ''), self.server.control_secret)
 
+    def drain_body(self):
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            return
+        if 0 < length <= 262144:
+            self.rfile.read(length)
+
     def control_post(self):
         controller = self.path == '/control/commands'
         if controller:
             if not self.controller_allowed():
+                self.drain_body()
                 self.reply(403)
                 return
         elif not self.allowed_origin() or self.headers.get('X-Zhihuishu-Debug') != '1':
+            self.drain_body()
             self.reply(403)
             return
         try:
@@ -308,6 +318,7 @@ class Handler(BaseHTTPRequestHandler):
             self.control_post()
             return
         if self.path not in ('/zhihuishu-debug/v1/logs', '/zhihuishu-debug/v1/snapshot') or not self.allowed_origin() or self.headers.get('X-Zhihuishu-Debug') != '1':
+            self.drain_body()
             self.reply(403)
             return
         try:

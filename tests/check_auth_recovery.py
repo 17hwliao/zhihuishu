@@ -115,7 +115,7 @@ with sync_playwright() as p:
     assert panel.locator('.settings').get_attribute('open') is not None
     page.get_by_role('alertdialog').get_by_role('button',name='查看设置',exact=True).click()
     panel.locator('input[name=key]').fill('"Bearer sk-fixture-recovery"')
-    panel.get_by_role('button',name='测试 API 连接',exact=True).click()
+    panel.get_by_role('button',name='保存并测试',exact=True).click()
     page.wait_for_function("JSON.parse(window.name)['mastery-api-check']?.ok === true")
     assert not submits and not saves, 'Connection testing must not modify or submit the question'
     panel.get_by_role('button',name='继续任务',exact=True).click()

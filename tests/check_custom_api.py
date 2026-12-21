@@ -66,7 +66,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     def save():panel.get_by_role('button',name='保存设置',exact=True).click()
     def test(expected=1):
         count=len(calls)
-        panel.get_by_role('button',name='测试 API 连接',exact=True).click()
+        panel.get_by_role('button',name='保存并测试',exact=True).click()
         page.wait_for_function("JSON.parse(window.name)['mastery-api-check']?.ok===true")
         assert len(calls)==count+expected
 
@@ -128,7 +128,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     assert state()['mastery-ai']['key']==SECRETS['relay.invalid']
     before=len(calls)
     page.evaluate('window.fixtureDelayAPI=true')
-    panel.get_by_role('button',name='测试 API 连接',exact=True).click()
+    panel.get_by_role('button',name='保存并测试',exact=True).click()
     page.wait_for_function('window.fixtureAPIReady===true')
     panel.locator('input[name=baseUrl]').fill(SECOND)
     save()

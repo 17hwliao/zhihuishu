@@ -86,7 +86,8 @@ assert.equal(compatibleTokenParameter(400,JSON.stringify({error:{message:'max_to
 console.log('Native mastery name encoding and bounded protocol adaptation contracts passed.');
 
 const { normalizeMasteryTarget, detectStudyCategory, normalizeCourseFilter, matchesCourseFilter,
-  filterByStudyCategory, resolveModelsEndpoint, parseModelsResponse, routeIdentity } = require('../zhihuishu-mastery.user.js');
+  filterByStudyCategory, resolveModelsEndpoint, parseModelsResponse, routeIdentity,
+  normalizePacing, pacingDelayMs } = require('../zhihuishu-mastery.user.js');
 for (const value of [undefined, null, false, true, [], {}, '', '2.5', 101, -1, 0, NaN, '1e1', '0x50'])
   assert.equal(normalizeMasteryTarget(value), 100);
 for (const value of [1, 60, '75', 80, 90, '95', 100]) assert.equal(normalizeMasteryTarget(value), +value);
@@ -131,4 +132,14 @@ const examBase = 'https://studentexamcomh5.zhihuishu.com/studentReviewTestOrExam
 assert.equal(routeIdentity(examBase + '1'), 'exam:101:202:32:801:17');
 assert.equal(routeIdentity(examBase + '0'), null);
 assert.equal(routeIdentity('malformed'), null);
-console.log('v2.6.0 helpers passed: target, categories, filters, models and route identities.');
+assert.equal(normalizePacing(undefined), 'standard');
+assert.equal(normalizePacing('fast'), 'standard');
+assert.equal(normalizePacing('steady'), 'steady');
+assert.equal(pacingDelayMs('standard', () => 0.9), 0);
+assert.equal(pacingDelayMs('steady', () => 0), 1200);
+assert.equal(pacingDelayMs('steady', () => 0.5), 2000);
+assert.equal(pacingDelayMs('steady', () => 1), 2800);
+assert.equal(pacingDelayMs('steady', () => -5), 1200);
+assert.equal(pacingDelayMs('steady', () => 9), 2800);
+assert.equal(pacingDelayMs('steady', () => NaN), 2000);
+console.log('v2.7.0 helpers passed: target, categories, filters, models, pacing and route identities.');

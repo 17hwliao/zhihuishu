@@ -380,6 +380,14 @@ def interface(browser):
         get_key = panel.locator('a.get-key')
         assert get_key.is_visible() and get_key.get_attribute('href') == 'https://platform.deepseek.com/api_keys'
         assert get_key.get_attribute('target') == '_blank' and get_key.get_attribute('rel') == 'noopener noreferrer'
+        # v2.7.0: DeepSeek official mode also supports fetching models directly.
+        button = panel.locator('.fetch-models')
+        assert button.is_visible()
+        button.click()
+        models = panel.locator('#zhs-model-list option')
+        assert models.all_text_contents() == ['alpha', 'zeta']
+        assert page.evaluate('events.requests[0]') == dict(url='https://api.deepseek.com/models',
+            method='GET', redirect='error', channel='browser', credentials='omit', auth='Bearer fixture-only')
         # E-gate: real pointer click on a.get-key opens a new tab to the platform key console without navigating the course tab or leaking opener.
         page.context.route('https://platform.deepseek.com/api_keys',
                            lambda r: r.fulfill(body='<title>DeepSeek Keys</title>', content_type='text/html'))
@@ -408,6 +416,8 @@ def interface(browser):
             presets.select_option(preset_key)
             assert panel.locator('[name=baseUrl]').input_value() == expected_url
             assert panel.locator('[name=model]').input_value()
+            if preset_key == 'deepseek':
+                assert panel.locator('[name=model]').input_value() == 'deepseek-flash'
             assert get_key.is_visible() and get_key.get_attribute('href') == expected_key_url
         panel.locator('[name=baseUrl]').fill('https://api.deepseek.com/')
         assert presets.input_value() == 'deepseek' and get_key.is_visible()
@@ -417,14 +427,12 @@ def interface(browser):
         assert panel.locator('[name=baseUrl]').input_value() == 'https://api.openai.com/v1'
         assert get_key.is_visible() and get_key.get_attribute('href') == 'https://platform.openai.com/api-keys'
         assert panel.locator('[name=model]').input_value()
-        assert not page.evaluate('events.requests')
+        assert len(page.evaluate('events.requests')) == 1
         panel.locator('[name=key]').fill('fixture-new')
-        button = panel.locator('.fetch-models')
         button.click()
-        models = panel.locator('#zhs-model-list option')
         assert models.all_text_contents() == ['alpha', 'zeta']
         assert '2 个模型' in panel.locator('.settings .api-status').inner_text()
-        assert page.evaluate('events.requests[0]') == dict(url='https://api.openai.com/v1/models',
+        assert page.evaluate('events.requests[1]') == dict(url='https://api.openai.com/v1/models',
             method='GET', redirect='error', channel='browser', credentials='omit', auth='Bearer fixture-new')
         page.evaluate('window.delayModels = true')
         button.click()
@@ -435,7 +443,7 @@ def interface(browser):
         button.click()
         assert models.all_text_contents() == ['local:8b']
         requests = page.evaluate('events.requests')
-        assert len(requests) == 4 and all('auth' not in r for r in requests[-2:])
+        assert len(requests) == 5 and all('auth' not in r for r in requests[-2:])
         assert requests[-1] == dict(url='http://127.0.0.1:11434/v1/models', method='GET', redirect='error',
                                     channel='gm', anonymous=True)
         assert 'fixture-new' not in page.evaluate('window.name')
@@ -448,20 +456,28 @@ def interface(browser):
         panel.locator('[name=model]').fill('local:14b')
         panel.get_by_role('button', name='保存设置', exact=True).click()
         assert models.all_text_contents() == ['local:8b']
-        # F1: loopback Ollama connection test succeeds without an API key (and sends no Authorization header).
+        # F1 & v2.7.0: 保存并测试 saves draft model and runs connection test in one click without an API key on loopback Ollama.
         ollama_auth = []
+        ollama_models = []
         def ollama_chat(r):
             headers = {'Access-Control-Allow-Origin': HOST, 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'POST'}
             if r.request.method == 'OPTIONS':
                 return r.fulfill(status=204, headers=headers)
             ollama_auth.append(r.request.headers.get('authorization'))
+            ollama_models.append(json.loads(r.request.post_data)['model'])
             return r.fulfill(headers=headers, json={'choices': [{'message': {'content': 'OK'}}]})
         page.context.route('http://127.0.0.1:11434/v1/chat/completions', ollama_chat)
-        panel.get_by_role('button', name='测试 API 连接', exact=True).click()
+        panel.locator('[name=model]').fill('local:32b')
+        panel.get_by_role('button', name='保存并测试', exact=True).click()
         page.wait_for_function("JSON.parse(window.name)['mastery-api-check']?.ok === true")
-        assert '连接已通过' in panel.locator('.settings .api-status').inner_text() and ollama_auth == [None]
+        assert '连接已通过' in panel.locator('.settings .api-status').inner_text() and ollama_auth == [None] and ollama_models == ['local:32b']
+        assert stored(page)['mastery-ai']['model'] == 'local:32b'
         page.context.unroute('http://127.0.0.1:11434/v1/chat/completions')
-    print('API: ten presets, live API-key jump, keyless loopback Ollama, explicit GET, stale rejection, endpoint isolation, GM fallback and OCS copy passed.', flush=True)
+        # v2.7.0: anti-risk pacing selector persists via savePolicy.
+        panel.locator('.task-settings summary').click()
+        panel.locator('[name=pacing]').select_option('steady')
+        assert stored(page)['mastery-ai']['pacing'] == 'steady'
+    print('API: all-provider fetchModels, ten presets, live API-key jump, one-click save&test, keyless Ollama, pacing and OCS passed.', flush=True)
 
 
 def previews(browser):

@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
                         break
                 assert clients, 'No browser handshake'
                 client = clients[-1]
-                assert client['keyConfigured'] and client['version'] == '2.6.1'
+                assert client['keyConfigured'] and client['version'] == '2.7.0'
                 assert 'private-fixture-key' not in json.dumps(client)
                 controller({'documentId': client['documentId'], 'course': COURSE, 'cls': CLS, 'action': 'start', 'stopAfter': 1})
                 page.wait_for_function("JSON.parse(window.name)['mastery-task']?.id !== 'old-paused' && JSON.parse(window.name)['mastery-task']?.paused")

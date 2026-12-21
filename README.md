@@ -6,14 +6,15 @@
 
 <p align="center">
   <a href="https://github.com/17hwliao/zhihuishu/releases/latest"><img alt="最新稳定版" src="https://img.shields.io/github/v/release/17hwliao/zhihuishu?label=stable&amp;color=18745a" /></a>
-  <img alt="脚本 v2.6.1" src="https://img.shields.io/badge/userscript-v2.6.1-303035" />
+  <img alt="脚本 v2.7.0" src="https://img.shields.io/badge/userscript-v2.7.0-303035" />
+  <a href="https://github.com/17hwliao/zhihuishu/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/17hwliao/zhihuishu/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="https://github.com/17hwliao/zhihuishu/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/17hwliao/zhihuishu" /></a>
   <img alt="Tampermonkey / ScriptCat" src="https://img.shields.io/badge/Tampermonkey-ScriptCat-456ab1" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-18745a" /></a>
   <a href="https://github.com/17hwliao/zhihuishu/issues"><img alt="Issues" src="https://img.shields.io/github/issues/17hwliao/zhihuishu" /></a>
 </p>
 
-面向知到（Zhihuishu）AI 智慧课程的开源 Tampermonkey / ScriptCat 油猴自动答题脚本，内置 DeepSeek / 硅基流动 / 阿里云百炼 / 智谱 GLM / Kimi / 火山方舟豆包 / 腾讯混元 / 百度千帆 / OpenAI / 本地 Ollama 等 10 套预设与一键跳转获取 API Key，支持自定义掌握度达标阈值、必学/选学筛选、图题视觉作答、历史解析复用与后台防冻结。
+面向知到（Zhihuishu）AI 智慧课程的开源 Tampermonkey / ScriptCat 油猴自动答题脚本，内置 DeepSeek / 硅基流动 / 阿里云百炼 / 智谱 GLM / Kimi / 火山方舟豆包 / 腾讯混元 / 百度千帆 / OpenAI / 本地 Ollama 等 10 套预设、全渠道「获取模型」、一键跳转「获取 Key」与「保存并测试」，支持自定义掌握度阈值、必学/选学筛选、实时进度条、迷你悬浮胶囊、防风控随机作答间隔、图题视觉作答与后台防冻结。
 
 <p align="center">
   <strong><a href="https://github.com/17hwliao/zhihuishu/releases/latest/download/zhihuishu-mastery.user.js">一键安装或更新稳定版</a></strong>
@@ -26,9 +27,15 @@
 
 仅用于有权使用辅助工具的知识点掌握度练习。请遵守课程与平台规则。脚本不刷视频、不签到、不处理正式考试。安装链接始终指向 GitHub 当前公开的稳定附件，安装时请核对脚本管理器中的版本。
 
+### 10 秒实机操作演示（脱敏样例）
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/17hwliao/zhihuishu/main/docs/assets/demo-flow.gif" width="820" alt="智慧树掌握度助手 v2.7.0 实机操作演示：国模预设、保存并测试、90% 仅必学筛选、实时进度条与悬浮胶囊" />
+</p>
+
 ### 面板预览
 
-以下是 Edge 中使用脱敏样例渲染的 v2.6.1 面板。左侧为筛选后的待处理目录，右侧为内置国模预设、一键「获取 Key」、模型列表与任务设置。
+以下是 Edge 中使用脱敏样例渲染的 v2.7.0 面板。左侧为筛选后的待处理目录，右侧为内置国模预设、全渠道「获取模型」、一键「获取 Key」、「保存并测试」与防风控作答节奏设置。
 
 <table>
   <tr>
@@ -43,7 +50,9 @@
 
 | 使用场景 | 助手的处理方式 |
 | --- | --- |
-| 国模开箱即用 | 内置 10 套主流国模与 OpenAI 兼容预设（自动填好 `/v1` 等官方接口地址与推荐模型），点「获取 Key」新标签直达对应平台控制台 |
+| 国模开箱即用 | 内置 10 套主流国模与 OpenAI 兼容预设（标注免费额度），全渠道支持「获取模型」、一键「获取 Key」与「保存并测试」 |
+| 进度可视化与悬浮胶囊 | 运行中展示队列与当前点掌握度双进度条；一键收起为贴边迷你悬浮胶囊（显示状态绿点与进度），跨页记忆位置与折叠态 |
+| 防风控作答节奏 | 可切换「标准」或「稳妥随机延迟（1.2–2.8 秒/题）」，切题与交卷前自动加入可中断随机间隔 |
 | 全课程扫描 | 合并目录接口和页面卡片，识别免考、无评分和异常项。支持 1–100% 整数目标 |
 | 历史提交记录页没有变化 | 识别同一知识点的地址变化，缺分时限次重载，原生开卷未跳转时限次重试，已达标自动结单 |
 | 填空、图题与选项换序 | 优先核对当前知识点的历史解析，按内容匹配，多空逐项检查，题图发送单独授权 |
@@ -56,8 +65,8 @@
 
 1. 在浏览器安装并启用 [Tampermonkey](https://www.tampermonkey.net/) 或 [脚本猫 ScriptCat](https://scriptcat.org/)。
 2. 用同一浏览器打开 [zhihuishu-mastery.user.js](https://github.com/17hwliao/zhihuishu/releases/latest/download/zhihuishu-mastery.user.js)，确认安装。已有同名脚本时只保留一份启用的副本。
-3. 刷新已登录的智慧树 AI 课程页，展开「API 与重试设置」，保存配置并测试连接。
-4. 在「阈值、筛选、跳题与脚本更新」设置目标和范围。展开「待处理知识点」核对队列，再点「开始本课程」。首次使用建议先观察一个知识点的保存和判分。
+3. 刷新已登录的智慧树 AI 课程页，展开「API 与重试设置」，选择国模预设后点「获取 Key」前往对应平台复制密钥，点「获取模型」选择模型，再点 **「保存并测试」** 一步完成保存与连通性检测。
+4. 在「阈值、筛选、跳题与脚本更新」设置目标掌握度、筛选范围与作答节奏（标准 / 稳妥随机延迟）。展开「待处理知识点」核对队列，再点「开始本课程」。需要腾出页面空间时可点「收起」变为迷你悬浮胶囊。
 5. 需要中断时点「暂停」。确认原因并处理后点「继续任务」。重新扫描会建立新任务。
 
 日常使用无需 Node.js、Python 或本机调试服务。如果浏览器直接展示源码，请先检查脚本管理器是否有权限运行用户脚本，再从管理器导入下载的文件。
@@ -66,9 +75,9 @@
 
 ## AI 服务商与模型配置
 
-- **DeepSeek 官方**使用固定服务地址，输入框右侧提供「获取 Key」按钮直达 DeepSeek 控制台，填写 Key 和有权限使用的模型名即可。
-- **OpenAI 兼容 / 自定义中转站**内置 **10 套预设**（DeepSeek 官方 `/v1`、SiliconFlow 硅基流动、阿里云百炼、智谱 AI GLM、月之暗面 Kimi、火山方舟豆包、腾讯混元、百度千帆、OpenAI 官方、本地 Ollama 免 Key），自动填充兼容接口地址与初始模型，并同步切换「获取 Key」直达链接；也可手填任意兼容中转站地址。
-- **获取模型**仅在点击时请求当前服务的 `GET /models`。同地址同 Key 保存设置会保留已拉取的模型列表；本机回环地址（如本地 Ollama）可免填 Key 直接测试与使用。
+- **DeepSeek 官方**使用固定服务地址（默认 `deepseek-flash`），支持直接点击 **「获取 Key」** 跳转官方控制台、点击 **「获取模型」** 拉取账号可用模型，再点 **「保存并测试」** 一步生效。
+- **OpenAI 兼容 / 自定义中转站**内置 **10 套预设**（DeepSeek 官方 `/v1`、SiliconFlow 硅基流动含免费额度、阿里云百炼、智谱 AI GLM Flash 免费、月之暗面 Kimi、火山方舟豆包、腾讯混元、百度千帆、OpenAI 官方、本地 Ollama 免 Key），自动填充兼容接口地址与初始模型，并同步切换「获取 Key」直达链接；也可手填任意兼容中转站地址。
+- **全渠道获取模型 & 一键保存并测试**：DeepSeek 官方与全部 OpenAI 兼容渠道均支持手动点击 `GET /models` 拉取模型；同地址同 Key 保存设置保留已拉取列表；点击「保存并测试」会自动校验保存当前草稿并立刻检测连通性；本机回环地址（如本地 Ollama）可免填 Key 直接测试与运行。
 
 完整地址、Key 隔离、图题授权、OCS 排除规则和错误处理见[配置手册](docs/configuration.md)。
 
@@ -115,7 +124,7 @@ node tests/test_helpers.cjs
 .venv\Scripts\python.exe tests/check_v260_features.py
 ```
 
-新版回归会重绘两张预览图。更多测试和打包边界见 [v2.6.1 发行说明](docs/releases/v2.6.1.md)。离线回归覆盖模拟页面与接口，真实平台、服务商授权和脚本管理器升级仍需独立验证。
+新版回归会重绘两张预览图。更多测试和打包边界见 [v2.7.0 发行说明](docs/releases/v2.7.0.md)。离线回归覆盖模拟页面与接口，真实平台、服务商授权和脚本管理器升级仍需独立验证。
 
 <a id="english"></a>
 

@@ -58,7 +58,7 @@ with sync_playwright() as p:
         page.goto(HOST+'/myCourses')
         panel=page.locator('#zhihuishu-mastery-assistant')
         panel.locator('.settings').evaluate('(element)=>element.open=true')
-        panel.get_by_role('button',name='测试 API 连接',exact=True).click()
+        panel.get_by_role('button',name='保存并测试',exact=True).click()
         page.wait_for_function('window.fixtureCheck != null')
         result=page.evaluate('window.fixtureCheck')
         assert result['ok']==(expected_transport is not None),result

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         智慧树 · 掌握度助手
 // @namespace    local.zhihuishu.mastery
-// @version      2.6.1
+// @version      2.7.0
 // @homepageURL  https://github.com/17hwliao/zhihuishu
 // @supportURL   https://github.com/17hwliao/zhihuishu/issues
 // @updateURL    none
@@ -33,9 +33,9 @@
     'use strict';
     const LEARN_HOST = 'ai-smart-course-student-pro.zhihuishu.com';
     const EXAM_HOST = 'studentexamcomh5.zhihuishu.com';
-    const VERSION = '2.6.1';
-    const RELEASE_VERSION = '2.6.1';
-    const BUILD = 'v2-6-1-733fec3063d9';
+    const VERSION = '2.7.0';
+    const RELEASE_VERSION = '2.7.0';
+    const BUILD = 'v2-7-0-15d600bee6bb';
     const RELEASES = 'https://github.com/17hwliao/zhihuishu/releases';
     const RELEASE_API = 'https://api.github.com/repos/17hwliao/zhihuishu/releases/latest';
     const HUB_HOSTS = ['onlineweb.zhihuishu.com'];
@@ -122,6 +122,17 @@
 
     function normalizeCourseFilter(value) {
         return ['required', 'elective'].includes(value) ? value : 'all';
+    }
+
+    function normalizePacing(value) {
+        return value === 'steady' ? 'steady' : 'standard';
+    }
+
+    function pacingDelayMs(pacing, random = Math.random) {
+        if (normalizePacing(pacing) !== 'steady') return 0;
+        const raw = Number(typeof random === 'function' ? random() : random);
+        const factor = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0.5;
+        return Math.round(1200 + factor * 1600);
     }
 
     function matchesCourseFilter(item, filter) {
@@ -553,6 +564,7 @@
             confirmedAnswers, failedAnswers, saveMemoryAnswer, sealMemoryPaper, applyMemoryGrade, appendOutbox, acknowledgeOutbox, memoryDefinition, submittedEchoMatches,
             normalizeMasteryTarget, detectStudyCategory, normalizeCourseFilter, matchesCourseFilter,
             filterByStudyCategory, resolveModelsEndpoint, parseModelsResponse, routeIdentity,
+            normalizePacing, pacingDelayMs,
             upgradeTask, upgradeMemory, masteryUrl, compatibleTokenParameter };
         return;
     }
@@ -582,7 +594,7 @@
         const allowed = new Set(['version','build','kind','task','id','phase','point','round','rounds','source','question','fingerprint',
             'verdict','reason','attempt','attempts','count','confirmed','total','status','ok','result','model','transport','method','mode',
             'active','paused','course','cls','index','limit','duplicate','conflicts','elements','dropped','actions','direction',
-            'target','filter','skipped','matched','hasCategoryMeta']);
+            'target','filter','skipped','matched','hasCategoryMeta','pacing']);
         return Object.fromEntries(Object.entries(details).filter(([k,v]) => allowed.has(k) && ['string','number','boolean'].includes(typeof v))
             .map(([k,v]) => [k, typeof v === 'string' ? redact(v, logSecrets).slice(0,160) : v]));
     }
@@ -767,7 +779,7 @@
     }
     const aiConfig = () => ({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', key: '',
         tokenParameter: 'max_tokens', guessFallback: true, visionTarget: null, visionAuto: false,
-        masteryTarget: 100, courseFilter: 'all', keepAlive: true, desktopNotify: false,
+        masteryTarget: 100, courseFilter: 'all', pacing: 'standard', keepAlive: true, desktopNotify: false,
         localLogs: false, localDebug: false, ...GM_getValue('mastery-ai', {}) });
     const apiIdentity = config => JSON.stringify([resolveAIEndpoint(config.provider, config.baseUrl), config.model,
         normalizeAPIKey(config.key), config.tokenParameter ?? 'max_tokens',
@@ -788,7 +800,7 @@
         controls.baseUrl.required = provider === 'custom';
         controls.baseUrl.closest('label').hidden = provider === 'deepseek';
         controls.apiPreset.closest('label').hidden = provider !== 'custom';
-        controls.fetchModels.hidden = provider !== 'custom';
+        controls.fetchModels.hidden = false;
         let endpoint, profile;
         try {
             endpoint = resolveAIEndpoint(provider, controls.baseUrl.value);
@@ -1354,10 +1366,10 @@
     }
 
     const presets = {
-        deepseek: ['DeepSeek 官方', 'https://api.deepseek.com/v1', 'deepseek-chat', 'https://platform.deepseek.com/api_keys'],
-        siliconflow: ['SiliconFlow 硅基流动', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen3-8B', 'https://cloud.siliconflow.cn/account/ak'],
+        deepseek: ['DeepSeek 官方', 'https://api.deepseek.com/v1', 'deepseek-flash', 'https://platform.deepseek.com/api_keys'],
+        siliconflow: ['SiliconFlow 硅基流动（含免费额度）', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen3-8B', 'https://cloud.siliconflow.cn/account/ak'],
         dashscope: ['阿里云百炼（通义千问）', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus', 'https://bailian.console.aliyun.com/'],
-        glm: ['智谱 AI（GLM）', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash', 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys'],
+        glm: ['智谱 AI（GLM · Flash 免费）', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash', 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys'],
         moonshot: ['月之暗面（Kimi / Moonshot）', 'https://api.moonshot.cn/v1', 'moonshot-v1-8k', 'https://platform.moonshot.cn/console/api-keys'],
         volcengine: ['火山方舟（豆包 Doubao）', 'https://ark.cn-beijing.volces.com/api/v3', 'doubao-seed-1-6-flash-250615', 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey'],
         hunyuan: ['腾讯混元（Hunyuan）', 'https://api.hunyuan.cloud.tencent.com/v1', 'hunyuan-turbos-latest', 'https://console.cloud.tencent.com/hunyuan/api-key'],
@@ -1377,16 +1389,17 @@
 
     async function fetchModels() {
         const ui = controls;
-        if (ui.modelRequest || ui.provider.value !== 'custom') return;
+        const provider = ui.provider.value;
+        if (ui.modelRequest || !['deepseek', 'custom'].includes(provider)) return;
         resetModels();
         const request = ui.modelRequest = {};
-        const current = () => controls === ui && ui.modelRequest === request && ui.provider.value === 'custom';
+        const current = () => controls === ui && ui.modelRequest === request && ui.provider.value === provider;
         ui.fetchModels.disabled = true;
         ui.modelStatus = ui.fetchModels.textContent = '获取中…';
         ui.apiStatus.textContent = ui.modelStatus;
         try {
-            const endpoint = resolveAIEndpoint('custom', ui.baseUrl.value);
-            const url = resolveModelsEndpoint('custom', ui.baseUrl.value);
+            const endpoint = resolveAIEndpoint(provider, ui.baseUrl.value);
+            const url = resolveModelsEndpoint(provider, ui.baseUrl.value);
             const key = normalizeAPIKey(ui.key.value.trim() || apiProfile(endpoint)?.key || '');
             let response;
             try { response = await browserAIRequest(undefined, key, url, 'GET'); }
@@ -2283,6 +2296,19 @@
         finally { running = false; renderStatus(); }
     }
 
+    async function waitPacing(stage, cancelled = operationCancelled) {
+        const pacing = normalizePacing(aiConfig().pacing);
+        const ms = pacingDelayMs(pacing);
+        if (ms <= 0) return;
+        log('debug', 'answer.pacing-wait', { pacing, reason: stage, count: ms });
+        const deadline = monoNow() + ms;
+        while (!cancelled()) {
+            const remain = deadline - monoNow();
+            if (remain <= 0) break;
+            await pause(Math.min(250, remain));
+        }
+    }
+
     async function fillKnownSequence(automatic = false) {
         if (running || batchRunning) return null;
         batchRunning = true;
@@ -2352,6 +2378,10 @@
                         throw Error(`本轮已逐题核对 ${visited.size}/${sheet?.count ?? '?'} 题，但未找到唯一可用的上一题入口，已保留原卷并暂停`);
                 }
                 if (operationCancelled() || location.href !== at || currentQuestion()?.signature !== q.signature) return null;
+                if (automatic) {
+                    await waitPacing('next-question');
+                    if (operationCancelled() || location.href !== at || currentQuestion()?.signature !== q.signature) return null;
+                }
                 log('info', 'answer.navigate', { question: q.id, direction, confirmed: visited.size, total: sheet?.count });
                 moves++; buttons[0].click();
                 const deadline = Date.now() + 8000;
@@ -2378,7 +2408,8 @@
     function taskPolicy(task, config = aiConfig()) {
         const fixed = task && (task.active || task.paused);
         return { target: normalizeMasteryTarget(fixed ? task.target : config.masteryTarget),
-            filter: normalizeCourseFilter(fixed ? task.courseFilter : config.courseFilter) };
+            filter: normalizeCourseFilter(fixed ? task.courseFilter : config.courseFilter),
+            pacing: normalizePacing(config.pacing) };
     }
 
     function mastery() {
@@ -2409,6 +2440,35 @@
         mode.title = page.course ? `课程 ${page.course} · 班级 ${page.cls}` : '课程入口';
         const policy = taskPolicy(same && task);
         $('.memory-policy', panel.shadowRoot).textContent = `达到 ${policy.target}% 或放弃后清除，暂停时保留。`;
+        if (controls?.orbDot) controls.orbDot.dataset.state = mode.dataset.state;
+        if (controls?.orbBadge) {
+            const total = same ? task?.queue?.length ?? 0 : 0;
+            const done = same && total ? Math.min(task.index ?? 0, total) : 0;
+            const currentPoint = same ? task?.queue?.[task.index] : null;
+            const pointHigh = high !== null ? high : currentPoint?.high;
+            controls.orbBadge.textContent = same && (task.active || task.paused)
+                ? (total ? `${done}/${total}${pointHigh !== undefined ? ` · ${pointHigh}%` : ''}` : (task.paused ? '已暂停' : '扫描中'))
+                : (high !== null ? `${high}%` : '待机');
+        }
+        if (controls?.progressCard) {
+            const showProgress = Boolean(same && (task.active || task.paused) && task.queue?.length);
+            controls.progressCard.hidden = !showProgress;
+            if (showProgress) {
+                const total = task.queue.length, done = Math.min(task.index ?? 0, total);
+                const queuePct = Math.round((done / total) * 100);
+                const currentPoint = task.queue[task.index];
+                const pointHigh = Math.max(0, Math.min(100, high !== null ? high : (currentPoint?.high ?? 0)));
+                const pointPct = Math.round(Math.min(100, (pointHigh / policy.target) * 100));
+                controls.queueProgressLabel.textContent = `队列进度 ${done}/${total}（${queuePct}%）${policy.pacing === 'steady' ? ' · 稳妥节奏' : ''}`;
+                controls.queueProgressFill.style.width = `${queuePct}%`;
+                controls.pointProgressRow.hidden = !currentPoint;
+                if (currentPoint) {
+                    controls.pointProgressLabel.textContent = `${currentPoint.name} · ${pointHigh}% / ${policy.target}% · 第 ${currentPoint.rounds}/${task.limit} 轮`;
+                    controls.pointProgressFill.style.width = `${pointPct}%`;
+                    controls.pointProgressFill.dataset.reached = String(pointHigh >= policy.target);
+                }
+            }
+        }
         if (page.kind === 'hub') {
             const { matched, hasCategoryMeta } = filterByStudyCategory([...knownCourses.values()], policy.filter);
             lines.push(`已发现 ${knownCourses.size} 门课程，符合筛选 ${matched.length} 门`);
@@ -2434,7 +2494,7 @@
             controls.auto.textContent = automatic.enabled ? '关闭自动模式' : '开启进入课程自动启动';
             controls.auto.disabled = testingAPI;
             controls.testAPI.disabled = testingAPI || Boolean(task?.active) || running || batchRunning;
-            controls.testAPI.textContent = testingAPI ? '连接检测中…' : '测试 API 连接';
+            controls.testAPI.textContent = testingAPI ? '保存并检测中…' : '保存并测试';
             const apiCheck = GM_getValue('mastery-api-check', null);
             controls.apiStatus.textContent = controls.modelStatus || (apiCheck
                 ? `${apiCheck.ok ? '连接已通过' : '连接未通过'} · ${apiCheck.model}${apiCheck.ok ? '' : `\n${apiCheck.message}`}`
@@ -2727,6 +2787,7 @@
             settings: { provider: aiConfig().provider, endpoint: safeUrl(resolveAIEndpoint(aiConfig().provider, aiConfig().baseUrl)),
                 model: aiConfig().model, limit: aiConfig().limit,
                 masteryTarget: normalizeMasteryTarget(aiConfig().masteryTarget), courseFilter: normalizeCourseFilter(aiConfig().courseFilter),
+                pacing: normalizePacing(aiConfig().pacing),
                 keepAlive: aiConfig().keepAlive !== false, desktopNotify: aiConfig().desktopNotify === true,
                 configured: Boolean(aiConfig().key), localLogs: Boolean(aiConfig().localLogs), localDebug: Boolean(aiConfig().localDebug),
                 apiCheck: GM_getValue('mastery-api-check', null) },
@@ -2932,8 +2993,17 @@
         };
         const openSection = section => {
             closePauseNotice(true);
-            const content = panel?.shadowRoot?.querySelector('.content');
+            const root = panel?.shadowRoot;
+            const content = root?.querySelector('.content'), box = root?.querySelector('.box'), btn = root?.querySelector('.collapse');
             if (content) content.hidden = false;
+            if (box) box.dataset.collapsed = 'false';
+            if (btn) { btn.textContent = '收起'; btn.setAttribute('aria-expanded', 'true'); }
+            GM_setValue('mastery-panel-collapsed', false);
+            if (panel?.isConnected && panel.style.left !== '') {
+                const rect = panel.getBoundingClientRect();
+                panel.style.left = `${Math.round(Math.max(4, Math.min(rect.left, innerWidth - rect.width - 4)))}px`;
+                panel.style.top = `${Math.round(Math.max(4, Math.min(rect.top, innerHeight - rect.height - 4)))}px`;
+            }
             if (section) { section.open = true; section.scrollIntoView({ block: 'nearest' }); }
         };
         $('.settings', shadow).onclick = () => openSection(controls?.settings);
@@ -2970,6 +3040,7 @@
         const previous = aiConfig();
         const settings = { ...previous, provider: controls.provider.value, baseUrl: controls.baseUrl.value.trim(), model,
             masteryTarget: normalizeMasteryTarget(controls.masteryTarget.value), courseFilter: normalizeCourseFilter(controls.courseFilter.value),
+            pacing: normalizePacing(controls.pacing.value),
             keepAlive: controls.keepAlive.checked, desktopNotify: controls.desktopNotify.checked,
             guessFallback: controls.guessFallback.checked, limit: Number(controls.limit.value),
             localLogs: controls.localLogs.checked, localDebug: controls.localDebug.checked };
@@ -3019,7 +3090,8 @@
         const page = view();
         const settings = options.automatic ? aiConfig() : saveSettings();
         if (!page || !settings) return;
-        const target = normalizeMasteryTarget(settings.masteryTarget), courseFilter = normalizeCourseFilter(settings.courseFilter);
+        const target = normalizeMasteryTarget(settings.masteryTarget), courseFilter = normalizeCourseFilter(settings.courseFilter),
+            pacing = normalizePacing(settings.pacing);
         const selected = options.target ?? (page.kind === 'hub' ? knownCourses.get(controls.course.value) : page);
         const course = selected && knownCourses.get(`${selected.course}:${selected.cls}`);
         const choices = filterByStudyCategory([...knownCourses.values()], courseFilter);
@@ -3042,7 +3114,7 @@
         clearPointMemory('new-task'); cancel = false;
         const task = {
             id: crypto.randomUUID(), course: selected.course, cls: selected.cls, active: true, paused: false,
-            target, courseFilter, memoryVersion: 2,
+            target, courseFilter, pacing, memoryVersion: 2,
             phase: 'catalog', actor: page.kind === 'course' ? DOCUMENT_ID : null,
             enteredAfter: page.kind === 'course' ? 0 : Date.now(), lease: Date.now() + 4000, expires: Date.now() + 60000,
             limit: settings.limit ?? 10, queue: null, index: 0, results: [], message: '读取本课程知识点目录',
@@ -3193,6 +3265,14 @@
             pauseTask(`本次核对 ${count}/${sheet.count} 题，请返回第一题后继续`);
             return;
         }
+        const submitCancelled = () => {
+            const cur = readTask(), v = view();
+            return cancel || !cur?.active || cur.id !== task.id || cur.actor !== DOCUMENT_ID
+                || cur.paperInstance !== task.paperInstance || !sameCourse(cur, v)
+                || v.point !== cur.queue?.[cur.index]?.point || v.key !== cur.examKey;
+        };
+        await waitPacing('submit', submitCancelled);
+        if (submitCancelled()) return;
         const submit = findVisible('.reviewDone');
         if (submit.length !== 1) throw Error('没有找到唯一的交卷按钮');
         const current = currentQuestion(), signature = current?.signature;
@@ -3596,7 +3676,8 @@
             return;
         }
         const settings = { ...aiConfig(), masteryTarget: normalizeMasteryTarget(ui.masteryTarget.value),
-            courseFilter: normalizeCourseFilter(ui.courseFilter.value), keepAlive: ui.keepAlive.checked,
+            courseFilter: normalizeCourseFilter(ui.courseFilter.value), pacing: normalizePacing(ui.pacing.value),
+            keepAlive: ui.keepAlive.checked,
             desktopNotify: ui.desktopNotify.checked };
         GM_setValue('mastery-ai', settings);
         if (!settings.keepAlive) syncKeepAlive(false);
@@ -3655,12 +3736,20 @@
                 * { box-sizing:border-box; }
                 .box { width:min(372px,calc(100vw - 24px)); border:1px solid #00000018; border-radius:16px;
                     background:#fafafb; overflow:hidden; box-shadow:0 16px 56px #00000020,0 2px 8px #0000000a; }
+                .box[data-collapsed=true] { width:auto; max-width:calc(100vw - 24px); border-radius:999px; }
                 header { position:relative; display:flex; align-items:center; justify-content:space-between; gap:10px;
                     min-height:62px; padding:20px 16px 12px; border-bottom:1px solid #0000000b; background:#f0f0f2;
                     cursor:grab; touch-action:none; user-select:none; }
+                .box[data-collapsed=true] header { min-height:42px; padding:6px 10px 6px 14px; border-bottom:0; gap:8px; }
                 header:active { cursor:grabbing; }
                 .drag-grip { position:absolute; top:7px; left:calc(50% - 15px); width:30px; height:7px;
                     background:repeating-linear-gradient(to bottom,#a2a2aa 0,#a2a2aa 1px,transparent 1px,transparent 3px); border-radius:2px; opacity:.6; }
+                .box[data-collapsed=true] .drag-grip,.box[data-collapsed=true] .window-dots,.box[data-collapsed=true] header small { display:none; }
+                .orb-dot { display:none; width:8px; height:8px; border-radius:50%; background:#9999a1; flex-shrink:0; }
+                .orb-dot[data-state=running] { background:#2b8b62; }.orb-dot[data-state=paused] { background:#bf7920; }
+                .orb-badge { display:none; font-size:12px; color:#55555e; white-space:nowrap; }
+                .box[data-collapsed=true] .orb-dot,.box[data-collapsed=true] .orb-badge { display:inline-block; }
+                .box[data-collapsed=true] header strong { flex:0 0 auto; font-size:13px; }
                 .window-dots { display:flex; gap:5px; flex-shrink:0; }
                 .window-dots i { width:8px; height:8px; border-radius:50%; background:#ff6058; }
                 .window-dots i:nth-child(2) { background:#ffbd2e; }.window-dots i:nth-child(3) { background:#28c840; }
@@ -3670,6 +3759,13 @@
                 p { margin:8px 0; }.mode-label { display:inline-flex; align-items:center; gap:6px; color:#55555e; font-size:12px; }
                 .mode-label:before { content:''; width:6px; height:6px; border-radius:50%; background:#9999a1; }
                 .mode-label[data-state=running]:before { background:#2b8b62; }.mode-label[data-state=paused]:before { background:#bf7920; }
+                .progress-card { margin:10px 0 4px; padding:10px 12px; border:1px solid #00000010; border-radius:10px; background:#f3f3f6; }
+                .progress-item + .progress-item { margin-top:8px; }
+                .progress-label { display:block; font-size:12px; color:#45454e; margin-bottom:4px; overflow-wrap:anywhere; }
+                .progress-track { height:6px; border-radius:999px; background:#e1e1e7; overflow:hidden; }
+                .progress-fill { height:100%; width:0; border-radius:999px; background:#303038; transition:width .25s ease; }
+                .progress-fill[data-reached=true] { background:#2b8b62; }
+                @media(prefers-reduced-motion:reduce) { .progress-fill { transition:none; } }
                 .status,.results { white-space:pre-wrap; overflow-wrap:anywhere; margin:10px 0 14px; line-height:1.7; }
                 .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
                 button,input,select { font:inherit; border:1px solid #d7d7dc; border-radius:8px; padding:7px 10px; min-height:34px; }
@@ -3715,8 +3811,8 @@
                 @media(max-width:360px) { .preset-chips { grid-template-columns:repeat(3,minmax(0,1fr)); } }
                 @media(max-width:440px) { button,a.get-key { min-height:44px; }.collapse { min-height:30px; }.content { padding:14px; } }
             </style>
-            <div class="box" role="region" aria-label="掌握度助手">
-              <header><span class="drag-grip" aria-hidden="true"></span><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><strong title="内部版本 ${VERSION} · ${BUILD}">掌握度助手 <small>v${VERSION}</small></strong><button type="button" class="collapse" aria-expanded="true">收起</button></header>
+            <div class="box" role="region" aria-label="掌握度助手" data-collapsed="false">
+              <header><span class="drag-grip" aria-hidden="true"></span><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="orb-dot" aria-hidden="true"></span><strong title="内部版本 ${VERSION} · ${BUILD}">掌握度助手 <small>v${VERSION}</small></strong><span class="orb-badge"></span><button type="button" class="collapse" aria-expanded="true">收起</button></header>
               <div class="content">
                 <div class="ocs-banner" hidden>
                   检测到 OCS 面板。若两个脚本同时操作练习，请在 OCS 中排除以下页面。
@@ -3724,6 +3820,10 @@
                   <small role="status" class="ocs-result"></small><textarea class="ocs-rules" aria-label="OCS 排除规则" rows="5" readonly hidden></textarea>
                 </div>
                 <div class="mode-label"></div>
+                <div class="progress-card" hidden>
+                  <div class="progress-item"><span class="progress-label queue-progress-label"></span><div class="progress-track"><div class="progress-fill queue-progress-fill"></div></div></div>
+                  <div class="progress-item point-progress-row"><span class="progress-label point-progress-label"></span><div class="progress-track"><div class="progress-fill point-progress-fill"></div></div></div>
+                </div>
                 <div class="status" role="status" aria-live="polite"></div>
                 <div class="memory-summary"></div><small class="memory-policy">达到 100% 或放弃后清除，暂停时保留。</small>
                 <label class="courses" hidden>发现的课程<select name="course"></select></label>
@@ -3738,7 +3838,7 @@
                     <label for="zhs-api-key">API Key</label>
                     <div class="key-row"><input id="zhs-api-key" name="key" type="password" autocomplete="new-password"><a class="get-key" target="_blank" rel="noopener noreferrer" hidden>获取 Key</a></div>
                     <label for="zhs-model">模型名</label>
-                    <div class="model-row"><input id="zhs-model" name="model" type="text" list="zhs-model-list" placeholder="填写服务商提供的模型名称" autocomplete="off"><button type="button" class="fetch-models" hidden>获取模型</button></div>
+                    <div class="model-row"><input id="zhs-model" name="model" type="text" list="zhs-model-list" placeholder="填写服务商提供的模型名称" autocomplete="off"><button type="button" class="fetch-models">获取模型</button></div>
                     <datalist id="zhs-model-list"></datalist>
                     <label>每个知识点最多尝试次数
                       <input name="limit" type="number" value="10" min="1" max="10" step="1" required></label>
@@ -3746,7 +3846,7 @@
                     <label><input name="visionSend" type="checkbox">允许将当前题图发送至所选 API</label>
                     <label><input name="visionAuto" type="checkbox">视觉候选通过本地核对后自动填写并继续本轮</label>
                     <small>首次使用先用合成图检测接口。默认展示视觉候选，确认后保存。</small>
-                    <div class="row"><button type="submit">保存设置</button><button type="button" class="test-api">测试 API 连接</button><button type="button" class="clear-key">清除 Key</button></div>
+                    <div class="row"><button type="button" class="test-api primary" title="自动保存当前配置并测试 API 连接">保存并测试</button><button type="submit">保存设置</button><button type="button" class="clear-key">清除 Key</button></div>
                     <p class="api-status" role="status"></p>
                   </form>
                   <small>Key 按地址保存在本机，题目发送至所选接口。</small>
@@ -3756,6 +3856,7 @@
                   <label>目标掌握度阈值（%）<input name="masteryTarget" type="number" min="1" max="100" step="1" value="100" required></label>
                   <div class="preset-chips" role="group" aria-label="快捷目标"></div>
                   <label>课程 / 知识点筛选<select name="courseFilter"><option value="all">必学 + 选学（全部）</option><option value="required">仅必学</option><option value="elective">仅选学</option></select></label>
+                  <label>作答节奏（防风控）<select name="pacing"><option value="standard">标准（较快）</option><option value="steady">稳妥随机延迟（1.2–2.8 秒/题）</option></select></label>
                   <label><input name="keepAlive" type="checkbox">后台防冻结保活</label>
                   <label><input name="desktopNotify" type="checkbox">任务暂停、验证码或完成时发送桌面提醒</label>
                   <small class="policy-status" role="status"></small>
@@ -3782,7 +3883,11 @@
             const config = aiConfig();
             controls = {
                 apiPreset: $('[name=apiPreset]', shadow), fetchModels: $('.fetch-models', shadow), getKey: $('.get-key', shadow), models: $('#zhs-model-list', shadow),
-                masteryTarget: $('[name=masteryTarget]', shadow), courseFilter: $('[name=courseFilter]', shadow),
+                masteryTarget: $('[name=masteryTarget]', shadow), courseFilter: $('[name=courseFilter]', shadow), pacing: $('[name=pacing]', shadow),
+                orbDot: $('.orb-dot', shadow), orbBadge: $('.orb-badge', shadow),
+                progressCard: $('.progress-card', shadow), queueProgressLabel: $('.queue-progress-label', shadow),
+                queueProgressFill: $('.queue-progress-fill', shadow), pointProgressRow: $('.point-progress-row', shadow),
+                pointProgressLabel: $('.point-progress-label', shadow), pointProgressFill: $('.point-progress-fill', shadow),
                 keepAlive: $('[name=keepAlive]', shadow), desktopNotify: $('[name=desktopNotify]', shadow),
                 policyStatus: $('.policy-status', shadow), ocs: $('.ocs-banner', shadow),
                 model: $('input[name=model]', shadow), key: $('input[name=key]', shadow),
@@ -3806,9 +3911,10 @@
             $('.ignore-ocs', shadow).onclick = () => { ignoreOCS = true; controls.ocs.hidden = true; };
             controls.masteryTarget.value = normalizeMasteryTarget(config.masteryTarget);
             controls.courseFilter.value = normalizeCourseFilter(config.courseFilter);
+            controls.pacing.value = normalizePacing(config.pacing);
             controls.keepAlive.checked = config.keepAlive !== false;
             controls.desktopNotify.checked = config.desktopNotify === true;
-            for (const input of [controls.masteryTarget, controls.courseFilter, controls.keepAlive, controls.desktopNotify])
+            for (const input of [controls.masteryTarget, controls.courseFilter, controls.pacing, controls.keepAlive, controls.desktopNotify])
                 input.addEventListener('change', savePolicy);
             const chips = $('.preset-chips', shadow);
             const markTarget = () => {
@@ -3923,12 +4029,20 @@
                 renderEndpointDraft();
                 setMessage('Key 已从脚本存储中清除');
             });
-            $('.collapse', shadow).addEventListener('click', event => {
-                const content = $('.content', shadow);
-                content.hidden = !content.hidden;
-                event.target.textContent = content.hidden ? '展开' : '收起';
-                event.target.setAttribute('aria-expanded', String(!content.hidden));
-            });
+            const applyCollapsed = (collapsed, persist = false) => {
+                const content = $('.content', shadow), box = $('.box', shadow), btn = $('.collapse', shadow);
+                content.hidden = collapsed;
+                box.dataset.collapsed = String(collapsed);
+                btn.textContent = collapsed ? '展开' : '收起';
+                btn.setAttribute('aria-expanded', String(!collapsed));
+                if (persist) GM_setValue('mastery-panel-collapsed', collapsed);
+                if (panel.isConnected && panel.style.left !== '') {
+                    const rect = panel.getBoundingClientRect();
+                    panel.style.left = `${Math.round(Math.max(4, Math.min(rect.left, innerWidth - rect.width - 4)))}px`;
+                    panel.style.top = `${Math.round(Math.max(4, Math.min(rect.top, innerHeight - rect.height - 4)))}px`;
+                }
+            };
+            $('.collapse', shadow).addEventListener('click', () => applyCollapsed(!$('.content', shadow).hidden, true));
             controls.start = addButton('开始本课程', startTask);
             controls.start.className = 'start-task primary';
             controls.auto = addButton('开启进入课程自动启动', () => {
@@ -3964,6 +4078,7 @@
                 location.assign(courseUrl(page));
             });
             document.body.append(panel);
+            if (GM_getValue('mastery-panel-collapsed', false) === true) applyCollapsed(true);
             installDrag(shadow);
             addButton('扫描待处理知识点', () => {
                 if (view().kind !== 'course') { setMessage('请进入课程知识点目录后扫描'); return; }

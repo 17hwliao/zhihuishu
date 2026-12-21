@@ -1,6 +1,6 @@
 # API 与中转站配置
 
-本说明针对当前本地脚本 **2.6.1**。更新油猴后刷新智慧树页面，展开“API 与重试设置”。公开 Release 需按附件实际版本核对，本地修复不会自动更新公开附件。
+本说明针对当前本地脚本 **2.7.0**。更新油猴后刷新智慧树页面，展开“API 与重试设置”。公开 Release 需按附件实际版本核对，本地修复不会自动更新公开附件。
 
 ## 目标掌握度与筛选
 
@@ -8,6 +8,8 @@
 
 - 目标默认 **100%**。点击 60%、70%、80%、90%、95%、100% 快捷按钮，或输入 1–100 的整数后移开焦点。已达到目标的点不入队，未达标记录按本次任务的目标计算。目标只是本地停止条件，平台分数保持原值。
 - 「课程 / 知识点筛选」默认保留必学和选学。选择「仅必学」或「仅选学」会刷新列表和目录。优先使用平台明确的分类字段，也支持必修、选修等标签。列表中只要存在明确分类，就只保留符合筛选的项，未分类项也会跳过。整组没有明确分类时会提示并保留全部，启动前请核对待处理清单。
+- 「作答节奏（防风控）」默认为「标准（较快）」。可切换为「稳妥随机延迟（1.2–2.8 秒/题）」，在自动切题与提交前自动插入受控随机间隔，暂停或结束任务时可在 250ms 内即时中断。
+- 面板支持拖拽与收起为「贴边迷你悬浮胶囊」，跨页面自动记忆位置与折叠状态；运行或暂停时面板展示队列与当前知识点双进度条，胶囊态显示状态点与实时进度。
 - 新建任务时记录目标和筛选，运行或暂停期间调整配置不改变原队列。若要换目标，先核实没有待确认的提交，再结束原任务并重新扫描。历史任务缺少策略字段时沿用 100% 和全部范围。
 
 ## 后台运行与桌面提醒
@@ -30,8 +32,8 @@ https://studentexamcomh5.zhihuishu.com/studentReviewTestOrExam/*
 ## DeepSeek 官方
 
 1. 接口类型选择“DeepSeek 官方”。
-2. 填写 DeepSeek 官方平台创建的 API Key，模型默认 `deepseek-flash`；也可填写账号实际可调用的模型 ID。
-3. 保存后点击“测试 API 连接”。连接检测与实际答题使用同一套已保存配置。
+2. 点击输入框右侧「获取 Key」直达官方控制台复制密钥；模型默认 `deepseek-flash`，也可点击「获取模型」拉取账号当前可用模型。
+3. 点击 **「保存并测试」** 一步完成保存与连通性检测（也可单独点「保存设置」仅保存不发测试请求）。连接检测与实际答题使用同一套已保存配置。
 
 官方请求地址固定为 `https://api.deepseek.com/chat/completions`。Key 与地址分开填写，无需在 Key 前加 `Bearer`。
 
@@ -56,10 +58,10 @@ https://studentexamcomh5.zhihuishu.com/studentReviewTestOrExam/*
 
 | 预设 | 内置兼容地址 | 初始模型示例 | 「获取 Key」直达平台 |
 | --- | --- | --- | --- |
-| DeepSeek 官方 | `https://api.deepseek.com/v1` | `deepseek-chat` | `https://platform.deepseek.com/api_keys` |
-| SiliconFlow 硅基流动 | `https://api.siliconflow.cn/v1` | `Qwen/Qwen3-8B` | `https://cloud.siliconflow.cn/account/ak` |
+| DeepSeek 官方 | `https://api.deepseek.com/v1` | `deepseek-flash` | `https://platform.deepseek.com/api_keys` |
+| SiliconFlow 硅基流动（含免费额度） | `https://api.siliconflow.cn/v1` | `Qwen/Qwen3-8B` | `https://cloud.siliconflow.cn/account/ak` |
 | 阿里云百炼（通义千问） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | `https://bailian.console.aliyun.com/` |
-| 智谱 AI（GLM） | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | `https://bigmodel.cn/usercenter/proj-mgmt/apikeys` |
+| 智谱 AI（GLM · Flash 免费） | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | `https://bigmodel.cn/usercenter/proj-mgmt/apikeys` |
 | 月之暗面（Kimi / Moonshot） | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | `https://platform.moonshot.cn/console/api-keys` |
 | 火山方舟（豆包 Doubao） | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6-flash-250615` | `https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey` |
 | 腾讯混元（Hunyuan） | `https://api.hunyuan.cloud.tencent.com/v1` | `hunyuan-turbos-latest` | `https://console.cloud.tencent.com/hunyuan/api-key` |
@@ -67,7 +69,7 @@ https://studentexamcomh5.zhihuishu.com/studentReviewTestOrExam/*
 | OpenAI 官方 | `https://api.openai.com/v1` | `gpt-4o-mini` | `https://platform.openai.com/api-keys` |
 | 本地 Ollama（免 Key） | `http://127.0.0.1:11434/v1` | `qwen3:8b` | 本地免 Key，按钮自动隐藏 |
 
-点击「获取模型」后，请求地址末尾的 `/chat/completions` 替换为 `/models`。浏览器 GET 请求不带平台 Cookie，网络通道失败时可回退到同地址的油猴匿名请求，两个通道都禁止跟随重定向。仅使用刚输入的 Key 或同一端点已保存的 Key。同端点同 Key 保存设置会保留已拉取的列表；修改地址或 Key 会丢弃旧列表。
+点击「获取模型」后（DeepSeek 官方与全部 OpenAI 兼容渠道均支持），请求地址末尾的 `/chat/completions` 替换为 `/models`。浏览器 GET 请求不带平台 Cookie，网络通道失败时可回退到同地址的油猴匿名请求，两个通道都禁止跟随重定向。仅使用刚输入的 Key 或同一端点已保存的 Key。同端点同 Key 保存设置会保留已拉取的列表；修改地址或 Key 会丢弃旧列表。
 
 列表去重排序，最多显示 200 个模型。列表为空、服务不支持列举或未授权时，仍可手填。选择模型后保存并测试连接。拉取列表成功不代表聊天或图题权限已开通。本机回环地址（`localhost` / `127.0.0.1` / `::1`，如本地 Ollama）可留空 API Key 直接保存、测试并运行；云端接口仍强制要求填写对应 Key。
 

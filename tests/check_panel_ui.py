@@ -32,13 +32,41 @@ if __name__ == '__main__':
         panel = page.locator('#zhihuishu-mastery-assistant')
         (ROOT / '.local').mkdir(exist_ok=True)
         panel.screenshot(path=str(ROOT / '.local/ui-macos-panel.png'))
+        assert panel.locator('.progress-card').is_visible()
+        assert '3/8' in panel.locator('.queue-progress-label').inner_text()
+        assert '98% / 100%' in panel.locator('.point-progress-label').inner_text()
+        expanded_box = panel.bounding_box()
         panel.locator('.settings').evaluate('(n)=>n.open=true')
         panel.locator('input[name=model]').fill('draft-model')
         panel.get_by_role('button', name='收起', exact=True).click()
         assert panel.locator('.content').is_hidden()
+        assert panel.locator('.box').get_attribute('data-collapsed') == 'true'
         assert panel.locator('.collapse').get_attribute('aria-expanded') == 'false'
+        assert panel.locator('.orb-badge').is_visible() and '3/8' in panel.locator('.orb-badge').inner_text()
+        collapsed_box = panel.bounding_box()
+        assert collapsed_box['width'] < expanded_box['width'] - 40
+        assert json.loads(page.evaluate('window.name')).get('mastery-panel-collapsed') is True
+        # E-gate: collapsed floating orb fits cleanly on 320px narrow viewport without clipping or overflow.
+        page.set_viewport_size({'width': 320, 'height': 650})
+        page.wait_for_timeout(100)
+        orb_320 = panel.bounding_box()
+        assert orb_320['x'] >= 0 and orb_320['x'] + orb_320['width'] <= 321
+        assert panel.locator('.collapse').is_visible() and panel.locator('.orb-badge').is_visible()
+        page.set_viewport_size({'width': 1280, 'height': 920})
+        page.wait_for_timeout(100)
         panel.get_by_role('button', name='展开', exact=True).click()
+        assert panel.locator('.box').get_attribute('data-collapsed') == 'false'
         assert panel.locator('input[name=model]').input_value() == 'draft-model'
+        assert json.loads(page.evaluate('window.name')).get('mastery-panel-collapsed') is False
+        # E-gate: clicking 查看设置 in pause dialog while collapsed cleanly restores full panel & expanded state.
+        panel.get_by_role('button', name='暂停原因', exact=True).click()
+        page.get_by_role('alertdialog').wait_for()
+        panel.get_by_role('button', name='收起', exact=True).evaluate('b => b.click()')
+        assert panel.locator('.box').get_attribute('data-collapsed') == 'true'
+        page.get_by_role('alertdialog').get_by_role('button', name='查看设置').click()
+        assert panel.locator('.box').get_attribute('data-collapsed') == 'false'
+        assert panel.locator('.content').is_visible() and panel.locator('.collapse').get_attribute('aria-expanded') == 'true'
+        assert json.loads(page.evaluate('window.name')).get('mastery-panel-collapsed') is False
         panel.locator('.settings').evaluate('(n)=>n.open=false')
         before = panel.bounding_box(); grip = panel.locator('.drag-grip').bounding_box()
         page.mouse.move(grip['x']+12, grip['y']+3); page.mouse.down()

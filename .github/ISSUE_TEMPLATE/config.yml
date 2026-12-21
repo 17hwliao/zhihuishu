@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: API 与国模配置手册
+    url: https://github.com/17hwliao/zhihuishu/blob/main/docs/configuration.md
+    about: 查看 10 套国模预设、API Key 控制台直达链接与常见错误排查
+  - name: 下载最新稳定版
+    url: https://github.com/17hwliao/zhihuishu/releases/latest
+    about: 获取带 SHA-256 校验文件的最新稳定版油猴脚本
