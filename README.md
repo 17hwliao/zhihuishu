@@ -6,14 +6,14 @@
 
 <p align="center">
   <a href="https://github.com/17hwliao/zhihuishu/releases/latest"><img alt="最新稳定版" src="https://img.shields.io/github/v/release/17hwliao/zhihuishu?label=stable&amp;color=18745a" /></a>
-  <img alt="脚本 v2.6.0" src="https://img.shields.io/badge/userscript-v2.6.0-303035" />
+  <img alt="脚本 v2.6.1" src="https://img.shields.io/badge/userscript-v2.6.1-303035" />
   <a href="https://github.com/17hwliao/zhihuishu/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/17hwliao/zhihuishu" /></a>
   <img alt="Tampermonkey / ScriptCat" src="https://img.shields.io/badge/Tampermonkey-ScriptCat-456ab1" />
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-18745a" /></a>
   <a href="https://github.com/17hwliao/zhihuishu/issues"><img alt="Issues" src="https://img.shields.io/github/issues/17hwliao/zhihuishu" /></a>
 </p>
 
-面向知到（Zhihuishu）AI 智慧课程的开源 Tampermonkey / ScriptCat 油猴自动答题脚本，支持自定义掌握度达标阈值、必学/选学筛选、图题视觉作答、历史解析复用、后台防冻结与 DeepSeek / OpenAI 兼容 API。
+面向知到（Zhihuishu）AI 智慧课程的开源 Tampermonkey / ScriptCat 油猴自动答题脚本，内置 DeepSeek / 硅基流动 / 阿里云百炼 / 智谱 GLM / Kimi / 火山方舟豆包 / 腾讯混元 / 百度千帆 / OpenAI / 本地 Ollama 等 10 套预设与一键跳转获取 API Key，支持自定义掌握度达标阈值、必学/选学筛选、图题视觉作答、历史解析复用与后台防冻结。
 
 <p align="center">
   <strong><a href="https://github.com/17hwliao/zhihuishu/releases/latest/download/zhihuishu-mastery.user.js">一键安装或更新稳定版</a></strong>
@@ -26,28 +26,29 @@
 
 仅用于有权使用辅助工具的知识点掌握度练习。请遵守课程与平台规则。脚本不刷视频、不签到、不处理正式考试。安装链接始终指向 GitHub 当前公开的稳定附件，安装时请核对脚本管理器中的版本。
 
+### 面板预览
+
+以下是 Edge 中使用脱敏样例渲染的 v2.6.1 面板。左侧为筛选后的待处理目录，右侧为内置国模预设、一键「获取 Key」、模型列表与任务设置。
+
+<table>
+  <tr>
+    <td valign="top" width="50%"><img src="https://raw.githubusercontent.com/17hwliao/zhihuishu/main/docs/assets/preview-panel.png" width="372" alt="智慧树掌握度助手面板，目标 90%，仅必学，三个待处理点" /></td>
+    <td valign="top" width="50%"><img src="https://raw.githubusercontent.com/17hwliao/zhihuishu/main/docs/assets/preview-settings.png" width="372" alt="内置国模预设、一键获取 Key、模型列表、掌握度预设、必学选学筛选和桌面提醒" /></td>
+  </tr>
+</table>
+
 ## 核心亮点
 
 假设只需要完成必学点，目标为 90%。在面板选择「仅必学」和「90%」，已有 96% 的点将跳过，84% 和 76% 的点会进入队列。每轮结束后，助手重新读取平台最高掌握度，再决定是否继续。
 
 | 使用场景 | 助手的处理方式 |
 | --- | --- |
+| 国模开箱即用 | 内置 10 套主流国模与 OpenAI 兼容预设（自动填好 `/v1` 等官方接口地址与推荐模型），点「获取 Key」新标签直达对应平台控制台 |
 | 全课程扫描 | 合并目录接口和页面卡片，识别免考、无评分和异常项。支持 1–100% 整数目标 |
-| 历史提交记录页没有变化 | 识别同一知识点的地址变化，缺分时限次重载，原生开卷未跳转时限次重试 |
+| 历史提交记录页没有变化 | 识别同一知识点的地址变化，缺分时限次重载，原生开卷未跳转时限次重试，已达标自动结单 |
 | 填空、图题与选项换序 | 优先核对当前知识点的历史解析，按内容匹配，多空逐项检查，题图发送单独授权 |
 | 中途暂停 | 尽量续接原卷，保留已确认的作答、轮次与临时记忆。未达标原因单独列出 |
-| 切换标签页 | 任务运行时可使用 Worker 心跳，支持验证码、暂停和完成提醒 |
-
-### 面板预览
-
-以下是 Edge 中使用脱敏样例渲染的 v2.6.0 面板。左侧为筛选后的待处理目录，右侧为服务商、模型与任务设置。
-
-<table>
-  <tr>
-    <td valign="top" width="50%"><img src="https://raw.githubusercontent.com/17hwliao/zhihuishu/main/docs/assets/preview-panel.png" width="372" alt="智慧树掌握度助手面板，目标 90%，仅必学，三个待处理点" /></td>
-    <td valign="top" width="50%"><img src="https://raw.githubusercontent.com/17hwliao/zhihuishu/main/docs/assets/preview-settings.png" width="372" alt="自定义中转站、模型列表、掌握度预设、必学选学筛选和桌面提醒" /></td>
-  </tr>
-</table>
+| 切换标签页 | 任务运行时可使用 Worker 心跳与单调计时，支持验证码、暂停和完成提醒 |
 
 <a id="start"></a>
 
@@ -65,9 +66,9 @@
 
 ## AI 服务商与模型配置
 
-- **DeepSeek 官方**使用固定服务地址。填写该平台的 Key 和有权限使用的模型名。
-- **OpenAI 兼容 / 自定义中转站**提供 SiliconFlow 硅基流动、OpenAI、Moonshot Kimi、智谱 GLM、阿里云百炼和本地 Ollama 六个预设，也可手填地址。
-- **获取模型**仅在点击时请求当前服务的 `GET /models`。在模型名输入框选择或手填，保存后再测试。预设名称只作起点，实际支持情况以服务商和账号为准。
+- **DeepSeek 官方**使用固定服务地址，输入框右侧提供「获取 Key」按钮直达 DeepSeek 控制台，填写 Key 和有权限使用的模型名即可。
+- **OpenAI 兼容 / 自定义中转站**内置 **10 套预设**（DeepSeek 官方 `/v1`、SiliconFlow 硅基流动、阿里云百炼、智谱 AI GLM、月之暗面 Kimi、火山方舟豆包、腾讯混元、百度千帆、OpenAI 官方、本地 Ollama 免 Key），自动填充兼容接口地址与初始模型，并同步切换「获取 Key」直达链接；也可手填任意兼容中转站地址。
+- **获取模型**仅在点击时请求当前服务的 `GET /models`。同地址同 Key 保存设置会保留已拉取的模型列表；本机回环地址（如本地 Ollama）可免填 Key 直接测试与使用。
 
 完整地址、Key 隔离、图题授权、OCS 排除规则和错误处理见[配置手册](docs/configuration.md)。
 
@@ -114,7 +115,7 @@ node tests/test_helpers.cjs
 .venv\Scripts\python.exe tests/check_v260_features.py
 ```
 
-新版回归会重绘两张预览图。更多测试和打包边界见 [v2.6.0 发行说明](docs/releases/v2.6.0.md)。离线回归覆盖模拟页面与接口，真实平台、服务商授权和脚本管理器升级仍需独立验证。
+新版回归会重绘两张预览图。更多测试和打包边界见 [v2.6.1 发行说明](docs/releases/v2.6.1.md)。离线回归覆盖模拟页面与接口，真实平台、服务商授权和脚本管理器升级仍需独立验证。
 
 <a id="english"></a>
 

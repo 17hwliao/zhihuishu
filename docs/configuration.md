@@ -1,6 +1,6 @@
 # API 与中转站配置
 
-本说明针对当前本地脚本 **2.6.0**。更新油猴后刷新智慧树页面，展开“API 与重试设置”。公开 Release 需按附件实际版本核对，本地修复不会自动更新公开附件。
+本说明针对当前本地脚本 **2.6.1**。更新油猴后刷新智慧树页面，展开“API 与重试设置”。公开 Release 需按附件实际版本核对，本地修复不会自动更新公开附件。
 
 ## 目标掌握度与筛选
 
@@ -50,22 +50,26 @@ https://studentexamcomh5.zhihuishu.com/studentReviewTestOrExam/*
 
 支持 HTTPS，以及 `localhost`、`127.0.0.1`、`::1` 的本机 HTTP 服务。地址不能包含用户名、密码、查询参数或片段；不要把 Key 拼进 URL。目前适配 **Chat Completions** 协议，原生 Responses 或 Anthropic Messages 地址需要由中转站转换为兼容接口后使用。
 
-### 快捷预设与模型列表
+### 快捷预设、一键获取 Key 与模型列表
 
-选择「OpenAI 兼容 / 自定义中转站」后可使用以下预设。选择时填入地址和建议模型，已保存的同地址模型优先。服务商可用模型会变化，请按账号实际权限确认。
+选择「DeepSeek 官方」或「OpenAI 兼容 / 自定义中转站」中的内置预设时，API Key 输入框右侧会自动显示「获取 Key」按钮，点击会在新标签页直达对应平台的官方 API Key 控制台（带 `rel="noopener noreferrer"`，不覆盖当前课程页，也不向外部站点传递课程地址）。手填与内置预设一致的地址也会自动识别；使用第三方未知中转站或本地 Ollama 时该按钮自动隐藏。
 
-| 预设 | 服务地址 | 初始模型示例 |
-| --- | --- | --- |
-| SiliconFlow 硅基流动 | `https://api.siliconflow.cn/v1` | `Qwen/Qwen3-8B` |
-| OpenAI 官方 | `https://api.openai.com/v1` | `gpt-4o-mini` |
-| Moonshot Kimi | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
-| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` |
-| 阿里云百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
-| 本地 Ollama | `http://127.0.0.1:11434/v1` | `qwen3:8b` |
+| 预设 | 内置兼容地址 | 初始模型示例 | 「获取 Key」直达平台 |
+| --- | --- | --- | --- |
+| DeepSeek 官方 | `https://api.deepseek.com/v1` | `deepseek-chat` | `https://platform.deepseek.com/api_keys` |
+| SiliconFlow 硅基流动 | `https://api.siliconflow.cn/v1` | `Qwen/Qwen3-8B` | `https://cloud.siliconflow.cn/account/ak` |
+| 阿里云百炼（通义千问） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | `https://bailian.console.aliyun.com/` |
+| 智谱 AI（GLM） | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | `https://bigmodel.cn/usercenter/proj-mgmt/apikeys` |
+| 月之暗面（Kimi / Moonshot） | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | `https://platform.moonshot.cn/console/api-keys` |
+| 火山方舟（豆包 Doubao） | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6-flash-250615` | `https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey` |
+| 腾讯混元（Hunyuan） | `https://api.hunyuan.cloud.tencent.com/v1` | `hunyuan-turbos-latest` | `https://console.cloud.tencent.com/hunyuan/api-key` |
+| 百度千帆（文心） | `https://qianfan.baidubce.com/v2` | `ernie-4.5-turbo-32k` | `https://console.bce.baidu.com/iam/#/iam/apikey/list` |
+| OpenAI 官方 | `https://api.openai.com/v1` | `gpt-4o-mini` | `https://platform.openai.com/api-keys` |
+| 本地 Ollama（免 Key） | `http://127.0.0.1:11434/v1` | `qwen3:8b` | 本地免 Key，按钮自动隐藏 |
 
-点击「获取模型」后，请求地址末尾的 `/chat/completions` 替换为 `/models`。浏览器 GET 请求不带平台 Cookie，网络通道失败时可回退到同地址的油猴匿名请求，两个通道都禁止跟随重定向。仅使用刚输入的 Key 或同一端点已保存的 Key。修改地址或 Key 会丢弃旧请求返回的列表。
+点击「获取模型」后，请求地址末尾的 `/chat/completions` 替换为 `/models`。浏览器 GET 请求不带平台 Cookie，网络通道失败时可回退到同地址的油猴匿名请求，两个通道都禁止跟随重定向。仅使用刚输入的 Key 或同一端点已保存的 Key。同端点同 Key 保存设置会保留已拉取的列表；修改地址或 Key 会丢弃旧列表。
 
-列表去重排序，最多显示 200 个模型。列表为空、服务不支持列举或未授权时，仍可手填。选择模型后保存并测试连接。拉取列表成功不代表聊天或图题权限已开通。本地服务需提前运行并安装模型，当前作答流程要求非空 Key，无鉴权的本地实例可使用专用占位值，勿填其他服务商的密钥。
+列表去重排序，最多显示 200 个模型。列表为空、服务不支持列举或未授权时，仍可手填。选择模型后保存并测试连接。拉取列表成功不代表聊天或图题权限已开通。本机回环地址（`localhost` / `127.0.0.1` / `::1`，如本地 Ollama）可留空 API Key 直接保存、测试并运行；云端接口仍强制要求填写对应 Key。
 
 ## 不需要填写的参数
 

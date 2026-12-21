@@ -165,7 +165,56 @@ def history_cases(browser):
         page.evaluate('advance(61000)')
         page.wait_for_function("GM_getValue('mastery-task').paused")
         assert page.evaluate('events.notices.length === 2 && events.stops === 1')
-    print('Launch: loading and CAPTCHA blocked, 2 retries, 1 round, bounded pause and notifications passed.', flush=True)
+        # F1: resuming after exhausted launch retries on history page must recover without incrementing rounds.
+        page.get_by_role('alertdialog').get_by_role('button', name='继续自动处理').click()
+        page.wait_for_function('events.clicks === 4')
+        resumed = stored(page)['mastery-task']
+        assert resumed['active'] and not resumed['paused'] and resumed['queue'][0]['rounds'] == 1
+        assert not resumed.get('historyLaunchRetries') and not resumed.get('launchPending')
+        # P2-02: clicking 继续任务 while active & waiting for launch must NOT bypass retry cooldown.
+        page.locator(PANEL).get_by_role('button', name='继续任务', exact=True).click()
+        page.wait_for_timeout(600)
+        assert page.evaluate('events.clicks === 4')
+    # P2-01: paused after launch failure, then mastery reaches target (100% >= 80%) -> resume finishes without relaunch.
+    reached_task = {**active('exam'), 'active': False, 'paused': True, 'target': 80, 'examKey': None, 'examUrl': None,
+                    'launchedAt': 1000, 'historyLaunchRetries': {'32:1': 2},
+                    'queue': [dict(point='32', name='集合运算', rounds=1, high=50)]}
+    with fixture(browser, HISTORY, html, task=reached_task, payloads={MAXIMUM: {'code': 200, 'data': {'masteryMax': 100}}}) as (page, _, _):
+        page.wait_for_function("JSON.parse(window.name)['mastery-task']?.paused === true")
+        page.get_by_role('alertdialog').get_by_role('button', name='继续自动处理').click()
+        page.wait_for_function("JSON.parse(window.name)['mastery-task']?.active === false && !JSON.parse(window.name)['mastery-task']?.paused")
+        done = stored(page)['mastery-task']
+        assert page.evaluate('events.clicks === 0') and done['results'][0]['high'] == 100 and not done.get('launchPending')
+    # P2-03: disabled improve-btn must not transition to exam until enabled.
+    disabled_btn = '<button class="improve-btn" disabled onclick="events.clicks++">去提升</button><script>' + fetch + '</script>'
+    with fixture(browser, HISTORY, disabled_btn, task=active(), payloads={MAXIMUM: {'code': 200, 'data': {'masteryMax': 50}}}) as (page, _, _):
+        page.wait_for_function("JSON.parse(window.name)['mastery-task']?.phase === 'history'")
+        page.wait_for_timeout(900)
+        assert page.evaluate('events.clicks === 0') and stored(page)['mastery-task']['phase'] == 'history'
+        page.evaluate("document.querySelector('.improve-btn').disabled = false")
+        page.wait_for_function('events.clicks === 1')
+        assert stored(page)['mastery-task']['phase'] == 'exam'
+    # R1 & P2-01: reached target while waiting on history launch must finish even if button disappears or retries are exhausted.
+    r1_html = button + f'<script>{fetch}</script>'
+    with fixture(browser, HISTORY, r1_html, task=active(target=80),
+                 payloads={MAXIMUM: {'code': 200, 'data': {'masteryMax': 50}}}) as (page, _, _):
+        page.wait_for_function('events.clicks === 1')
+        # Remove the launch button and inject 100% before retry window: must still finish instead of timing out.
+        page.evaluate("document.querySelector('.improve-btn')?.remove()")
+        page.route('**' + MAXIMUM, lambda r: r.fulfill(json={'code': 200, 'data': {'masteryMax': 100}}))
+        page.evaluate(f'fetch("{MAXIMUM}")')
+        page.wait_for_function("JSON.parse(window.name)['mastery-task']?.active === false && !JSON.parse(window.name)['mastery-task']?.paused")
+        done = stored(page)['mastery-task']
+        assert page.evaluate('events.clicks === 1') and done['results'][0]['high'] == 100
+    exhausted_task = {**active('exam', target=80), 'examKey': None, 'examUrl': None, 'launchedAt': 1000,
+                      'historyLaunchRetries': {'32:1': 2},
+                      'queue': [dict(point='32', name='集合运算', rounds=1, high=50)]}
+    with fixture(browser, HISTORY, r1_html, task=exhausted_task,
+                 payloads={MAXIMUM: {'code': 200, 'data': {'masteryMax': 100}}}) as (page, _, _):
+        page.wait_for_function("JSON.parse(window.name)['mastery-task']?.active === false && !JSON.parse(window.name)['mastery-task']?.paused")
+        done = stored(page)['mastery-task']
+        assert page.evaluate('events.clicks === 0') and done['results'][0]['high'] == 100
+    print('Launch: loading/CAPTCHA/disabled blocked, 2 retries, 1 round, bounded pause, resume/reached/disappeared/exhausted/cooldown guards passed.', flush=True)
 
 
 def card(point, name, badge, high):
@@ -223,16 +272,102 @@ def catalogs(browser):
         assert task['courseFilter'] == 'required' and task['target'] == 80 and len(task['queue']) == 1
         assert task['results'][0]['high'] == 85 and not page.evaluate('events.starts')
         assert not panel.locator('.unresolved-results').text_content()
+    # F2 + P2-04: card titles containing 必学/选修 (even with title-label class) without badge text must not fabricate category metadata.
+    untagged = ('<div class="item-content" id="knowledgeId-31"><span class="item-title title-label">大学生必学安全规范</span>'
+                '<div class="item-top-right"><b class="item-top-right-svg">70%</b><span class="item-top-right-text">掌握度</span></div></div>'
+                + card(32, '普通知识点', '', 65))
+    with fixture(browser, COURSE, untagged,
+                 config={'courseFilter': 'required', 'masteryTarget': 80}) as (page, panel, _):
+        panel.locator('.catalog-preview summary').click()
+        plan = panel.locator('.plan-text').inner_text()
+        assert '已保留全部' in plan and '普通知识点' in plan and '大学生必学安全规范' in plan
+    # P2-05: real data-badge-text="必修" without child tag DOM must NOT be clobbered by empty DOM badgeText.
+    dataset_cards = ('<div class="item-content" id="knowledgeId-31" data-badge-text="必修"><span class="item-title">核心概念</span>'
+                     '<div class="item-top-right"><b class="item-top-right-svg">70%</b><span class="item-top-right-text">掌握度</span></div></div>'
+                     + card(32, '拓展选学', '选学', 60))
+    with fixture(browser, COURSE, dataset_cards,
+                 config={'courseFilter': 'required', 'masteryTarget': 80}) as (page, panel, _):
+        panel.locator('.catalog-preview summary').click()
+        plan = panel.locator('.plan-text').inner_text()
+        assert '核心概念' in plan and '拓展选学' not in plan and '跳过 1 个点' in plan
     with fixture(browser, COURSE, card(31, '未分类节点', '', 82),
                  config={'courseFilter': 'elective', 'masteryTarget': 80}) as (page, panel, _):
         assert '已保留全部' in panel.locator('.plan-text').text_content()
         panel.locator('.start-task').click()
         page.wait_for_function("GM_getValue('mastery-task')?.active===false")
         assert '均已达到 80%' in stored(page)['mastery-task']['message']
-    print('Filter: hub, mixed API/DOM, unknown fallback, custom 77, preset 80, queue snapshot and score passed.', flush=True)
+    # R3, R4, P2-02 & P3-01: badge inside <a>, opposing title-label ignored, empty anchor dataset safe, leading generic link name overridden by card title.
+    hub_edge = (
+        '<a href="/singleCourse/knowledgeStudy/101/202">继续学习</a>'
+        '<div class="course-card"><a href="/singleCourse/knowledgeStudy/101/202">'
+        '<span class="title-label">选修课导读</span><span class="badge">必修</span></a></div>'
+        '<div class="course-card" data-badge-text="必修"><a data-badge-text="" href="/singleCourse/knowledgeStudy/102/203">'
+        '<span class="course-title">课程 B</span></a></div>'
+        '<div class="course-card"><a href="/singleCourse/knowledgeStudy/103/204">'
+        '<span class="course-title">课程 C</span><span class="badge">选修</span></a></div>'
+    )
+    with fixture(browser, HOST + '/myCourses', hub_edge, config={'courseFilter': 'required'}) as (page, panel, _):
+        vals = panel.locator('[name=course] option').evaluate_all('opts => opts.map(o => o.value)')
+        texts = panel.locator('[name=course] option').all_text_contents()
+        assert vals == ['101:202', '102:203'], vals
+        assert texts[0].startswith('选修课导读') and '继续学习' not in texts[0], texts
+    # P2-02: untagged courses whose title-label contains category keywords must NOT be falsely classified.
+    hub_untagged = (
+        '<div class="course-card"><a href="/singleCourse/knowledgeStudy/101/202"><span class="title-label">必修课导读</span></a></div>'
+        '<div class="course-card"><a href="/singleCourse/knowledgeStudy/102/203"><span class="title-label">普通导论</span></a></div>'
+    )
+    with fixture(browser, HOST + '/myCourses', hub_untagged, config={'courseFilter': 'required'}) as (page, panel, _):
+        vals = panel.locator('[name=course] option').evaluate_all('opts => opts.map(o => o.value)')
+        assert vals == ['101:202', '102:203'], vals
+    # P2-A: layout containers like .title-row/.course-heading must NOT exclude sibling explicit .tag/.badge, verified on actual task queue & entry URL.
+    title_row_cards = (
+        '<div class="item-content" id="knowledgeId-31"><div class="title-row"><span class="item-title">知识点 A</span><span class="tag">必学</span></div>'
+        '<div class="item-top-right"><b class="item-top-right-svg">60%</b><span class="item-top-right-text">掌握度</span></div></div>'
+        '<div class="item-content" id="knowledgeId-32"><div class="title-row"><span class="item-title">知识点 B</span><span class="tag">选学</span></div>'
+        '<div class="item-top-right"><b class="item-top-right-svg">70%</b><span class="item-top-right-text">掌握度</span></div></div>'
+    )
+    with fixture(browser, COURSE, lambda path, _: title_row_cards if path.startswith('/singleCourse') else '<div id="ok"></div>',
+                 config={'courseFilter': 'required', 'masteryTarget': 80}) as (page, panel, _):
+        panel.locator('.start-task').click()
+        page.wait_for_url('**/masteryHistory/101/202/31*')
+        assert [item['point'] for item in stored(page)['mastery-task']['queue']] == ['31']
+    # Inline title markup is not a separate category. With no real labels both points must survive.
+    inline_cards = (card(31, '<span class="tag">大学生必学安全规范</span>', '', 45)
+                    + card(32, '<span class="stage">选修课导读</span>', '', 70))
+    with fixture(browser, COURSE, lambda path, _: inline_cards if path.startswith('/singleCourse') else '<div></div>',
+                 config={'courseFilter': 'required', 'masteryTarget': 80}) as (page, panel, _):
+        assert '已保留全部' in panel.locator('.plan-text').text_content()
+        panel.locator('.start-task').click()
+        page.wait_for_url('**/masteryHistory/101/202/32*')
+        assert [item['point'] for item in stored(page)['mastery-task']['queue']] == ['32', '31']
+    wrapped_titles = (
+        '<div class="course-card"><div class="label"><a href="/singleCourse/knowledgeStudy/101/202">必修课导读</a></div></div>'
+        '<div class="course-card"><a href="/singleCourse/knowledgeStudy/102/203">'
+        '<span class="title-label"><span class="label">选修课导读</span></span></a></div>'
+    )
+    with fixture(browser, HOST + '/myCourses', wrapped_titles, config={'courseFilter': 'required'}) as (page, panel, _):
+        assert panel.locator('[name=course] option').count() == 2
+    # P2-B: cross-link category aggregation must be DOM-order-independent (dataset > badge/tag > label; same-rank conflict -> unclassified).
+    link_label = '<div class="course-card"><a href="/singleCourse/knowledgeStudy/101/202">课程 A</a><span class="label">选修</span></div>'
+    link_data = '<div class="course-card"><a href="/singleCourse/knowledgeStudy/101/202" data-is-required="1">课程 A</a></div>'
+    link_other = '<div class="course-card"><a href="/singleCourse/knowledgeStudy/103/204">课程 C</a><span class="badge">选修</span></div>'
+    for html_variant in (link_label + link_data + link_other, link_data + link_label + link_other):
+        with fixture(browser, HOST + '/myCourses', html_variant, config={'courseFilter': 'required'}) as (page, panel, _):
+            vals = panel.locator('[name=course] option').evaluate_all('opts => opts.map(o => o.value)')
+            assert vals == ['101:202'], vals
+    badge_req = '<div class="course-card"><a href="/singleCourse/knowledgeStudy/101/202">课程 A</a><span class="badge">必修</span></div>'
+    badge_ele = '<div class="course-card"><a href="/singleCourse/knowledgeStudy/101/202">课程 A</a><span class="badge">选修</span></div>'
+    for html_variant in (badge_req + badge_ele + link_other, badge_ele + badge_req + link_other):
+        with fixture(browser, HOST + '/myCourses', html_variant, config={'courseFilter': 'required'}) as (page, panel, _):
+            vals = panel.locator('[name=course] option').evaluate_all('opts => opts.map(o => o.value)')
+            assert vals == [], vals
+    print('Filter: hub, mixed API/DOM, title-row/title-label safe, order-independent ranked category aggregation, custom 77, preset 80, queue snapshot and score passed.', flush=True)
 
 
 def interface(browser):
+    # P3-03: unrelated id="ocs-notes" must NOT trigger false OCS banner.
+    with fixture(browser, HOST + '/myCourses', '<div id="ocs-notes">普通笔记</div>') as (page, panel, _):
+        assert panel.locator('.ocs-banner').is_hidden()
     html = '<aside id="ocs-panel">独立脚本</aside>'
     with fixture(browser, HOST + '/myCourses', html) as (page, panel, _):
         assert panel.locator('.ocs-banner').is_visible()
@@ -242,11 +377,45 @@ def interface(browser):
         panel.locator('.ignore-ocs').click()
         assert panel.locator('.ocs-banner').is_hidden() and page.locator('#ocs-panel').inner_text() == '独立脚本'
         panel.locator('.settings summary').click()
+        get_key = panel.locator('a.get-key')
+        assert get_key.is_visible() and get_key.get_attribute('href') == 'https://platform.deepseek.com/api_keys'
+        assert get_key.get_attribute('target') == '_blank' and get_key.get_attribute('rel') == 'noopener noreferrer'
+        # E-gate: real pointer click on a.get-key opens a new tab to the platform key console without navigating the course tab or leaking opener.
+        page.context.route('https://platform.deepseek.com/api_keys',
+                           lambda r: r.fulfill(body='<title>DeepSeek Keys</title>', content_type='text/html'))
+        with page.context.expect_page() as popup_info:
+            get_key.click()
+        popup = popup_info.value
+        popup.wait_for_load_state('domcontentloaded')
+        assert popup.url == 'https://platform.deepseek.com/api_keys' and popup.evaluate('window.opener === null')
+        assert page.url == HOST + '/myCourses'
+        popup.close()
+        page.context.unroute('https://platform.deepseek.com/api_keys')
         panel.locator('[name=provider]').select_option('custom')
         presets = panel.locator('[name=apiPreset]')
-        assert presets.locator('option').count() == 7
+        assert presets.locator('option').count() == 11
+        assert get_key.is_hidden()
+        for preset_key, expected_url, expected_key_url in [
+            ('deepseek', 'https://api.deepseek.com/v1', 'https://platform.deepseek.com/api_keys'),
+            ('siliconflow', 'https://api.siliconflow.cn/v1', 'https://cloud.siliconflow.cn/account/ak'),
+            ('dashscope', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'https://bailian.console.aliyun.com/'),
+            ('glm', 'https://open.bigmodel.cn/api/paas/v4', 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys'),
+            ('moonshot', 'https://api.moonshot.cn/v1', 'https://platform.moonshot.cn/console/api-keys'),
+            ('volcengine', 'https://ark.cn-beijing.volces.com/api/v3', 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey'),
+            ('hunyuan', 'https://api.hunyuan.cloud.tencent.com/v1', 'https://console.cloud.tencent.com/hunyuan/api-key'),
+            ('qianfan', 'https://qianfan.baidubce.com/v2', 'https://console.bce.baidu.com/iam/#/iam/apikey/list'),
+        ]:
+            presets.select_option(preset_key)
+            assert panel.locator('[name=baseUrl]').input_value() == expected_url
+            assert panel.locator('[name=model]').input_value()
+            assert get_key.is_visible() and get_key.get_attribute('href') == expected_key_url
+        panel.locator('[name=baseUrl]').fill('https://api.deepseek.com/')
+        assert presets.input_value() == 'deepseek' and get_key.is_visible()
+        panel.locator('[name=baseUrl]').fill('https://relay.invalid/v1')
+        assert presets.input_value() == '' and get_key.is_hidden()
         presets.select_option('openai')
         assert panel.locator('[name=baseUrl]').input_value() == 'https://api.openai.com/v1'
+        assert get_key.is_visible() and get_key.get_attribute('href') == 'https://platform.openai.com/api-keys'
         assert panel.locator('[name=model]').input_value()
         assert not page.evaluate('events.requests')
         panel.locator('[name=key]').fill('fixture-new')
@@ -260,6 +429,7 @@ def interface(browser):
         page.evaluate('window.delayModels = true')
         button.click()
         presets.select_option('ollama')
+        assert get_key.is_hidden()
         page.evaluate('window.delayModels=false;window.blockModels=true;finishModels()')
         assert models.count() == 0 and not panel.locator('[name=key]').input_value()
         button.click()
@@ -269,7 +439,29 @@ def interface(browser):
         assert requests[-1] == dict(url='http://127.0.0.1:11434/v1/models', method='GET', redirect='error',
                                     channel='gm', anonymous=True)
         assert 'fixture-new' not in page.evaluate('window.name')
-    print('API: six presets, explicit GET, stale rejection, endpoint isolation, GM fallback and OCS copy passed.', flush=True)
+        # F4: saving settings with same endpoint and key keeps fetched model list intact; loopback Ollama works without an API key.
+        panel.locator('[name=model]').fill('local:8b')
+        panel.get_by_role('button', name='保存设置', exact=True).click()
+        assert '请为此接口填写对应的 API Key' not in panel.locator('.status').inner_text()
+        assert models.all_text_contents() == ['local:8b']
+        # Switching only model name (same saved endpoint & key) preserves datalist.
+        panel.locator('[name=model]').fill('local:14b')
+        panel.get_by_role('button', name='保存设置', exact=True).click()
+        assert models.all_text_contents() == ['local:8b']
+        # F1: loopback Ollama connection test succeeds without an API key (and sends no Authorization header).
+        ollama_auth = []
+        def ollama_chat(r):
+            headers = {'Access-Control-Allow-Origin': HOST, 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'POST'}
+            if r.request.method == 'OPTIONS':
+                return r.fulfill(status=204, headers=headers)
+            ollama_auth.append(r.request.headers.get('authorization'))
+            return r.fulfill(headers=headers, json={'choices': [{'message': {'content': 'OK'}}]})
+        page.context.route('http://127.0.0.1:11434/v1/chat/completions', ollama_chat)
+        panel.get_by_role('button', name='测试 API 连接', exact=True).click()
+        page.wait_for_function("JSON.parse(window.name)['mastery-api-check']?.ok === true")
+        assert '连接已通过' in panel.locator('.settings .api-status').inner_text() and ollama_auth == [None]
+        page.context.unroute('http://127.0.0.1:11434/v1/chat/completions')
+    print('API: ten presets, live API-key jump, keyless loopback Ollama, explicit GET, stale rejection, endpoint isolation, GM fallback and OCS copy passed.', flush=True)
 
 
 def previews(browser):
@@ -298,11 +490,16 @@ def previews(browser):
             dimensions = panel.evaluate("""panel=>{
               const root=panel.shadowRoot, content=root.querySelector('.content'), box=panel.getBoundingClientRect();
               const chips=[...root.querySelectorAll('.preset-chips button')].map(n=>n.getBoundingClientRect());
+              const keyInput=root.querySelector('input[name=key]').getBoundingClientRect();
+              const keyBtn=root.querySelector('a.get-key');
+              const keyRect=keyBtn.getBoundingClientRect();
+              const keyOk=keyRect.width>0 && keyRect.height>=(window.innerWidth<=440?44:34)
+                && keyBtn.scrollWidth<=keyBtn.clientWidth+1 && keyRect.left>=keyInput.right && keyRect.right<=box.right;
               return [content.scrollWidth,content.clientWidth,box.x,box.right,box.y,box.bottom,
-                chips.every((a,i)=>a.width>0 && chips.slice(i+1).every(b=>b.left>=a.right||b.top>=a.bottom))];
+                chips.every((a,i)=>a.width>0 && chips.slice(i+1).every(b=>b.left>=a.right||b.top>=a.bottom)), keyOk];
             }""")
-            scroll, client, left, right, top, bottom, separated = dimensions
-            assert scroll <= client and left >= 0 and right <= width and top >= 0 and bottom <= 650 and separated, dimensions
+            scroll, client, left, right, top, bottom, separated, key_ok = dimensions
+            assert scroll <= client and left >= 0 and right <= width and top >= 0 and bottom <= 650 and separated and key_ok, dimensions
             print(f'Viewport {width}x650: scroll/client={scroll}/{client}, panel={left},{top}..{right},{bottom}', flush=True)
         assert page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches && !events.requests.length")
 

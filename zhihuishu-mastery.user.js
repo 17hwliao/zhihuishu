@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         智慧树 · 掌握度助手
 // @namespace    local.zhihuishu.mastery
-// @version      2.6.0
+// @version      2.6.1
 // @homepageURL  https://github.com/17hwliao/zhihuishu
 // @supportURL   https://github.com/17hwliao/zhihuishu/issues
 // @updateURL    none
@@ -33,9 +33,9 @@
     'use strict';
     const LEARN_HOST = 'ai-smart-course-student-pro.zhihuishu.com';
     const EXAM_HOST = 'studentexamcomh5.zhihuishu.com';
-    const VERSION = '2.6.0';
-    const RELEASE_VERSION = '2.6.0';
-    const BUILD = 'v2-6-0-ee847aad288b';
+    const VERSION = '2.6.1';
+    const RELEASE_VERSION = '2.6.1';
+    const BUILD = 'v2-6-1-733fec3063d9';
     const RELEASES = 'https://github.com/17hwliao/zhihuishu/releases';
     const RELEASE_API = 'https://api.github.com/repos/17hwliao/zhihuishu/releases/latest';
     const HUB_HOSTS = ['onlineweb.zhihuishu.com'];
@@ -46,7 +46,7 @@
     const LS = '.simplified-mastery__action', HS = '.improve-btn';
     const Q = '.questionContent', TITLE = '.centent-pre pre.preStyle';
     const norm = value => String(value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
-    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    let pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     const isId = value => /^\d+$/.test(value ?? '');
 
     function route(href) {
@@ -327,12 +327,17 @@
         return `AI HTTP ${status}：${messages[status] ?? '接口未接受请求，任务已暂停'}`;
     }
 
+    function isLoopbackEndpoint(endpoint) {
+        try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(String(endpoint)).hostname); }
+        catch { return false; }
+    }
+
     function resolveAIEndpoint(provider, baseUrl = '') {
         if (provider === 'deepseek') return 'https://api.deepseek.com/chat/completions';
         if (provider !== 'custom') throw Error('请选择支持的接口类型');
         let url;
         try { url = new URL(String(baseUrl).trim()); } catch { throw Error('请填写完整的接口地址，例如 https://example.com/v1'); }
-        const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+        const loopback = isLoopbackEndpoint(url.href);
         if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
             throw Error('中转站请使用 HTTPS 地址；本机服务可使用 HTTP');
         if (url.username || url.password || url.search || url.hash)
@@ -507,6 +512,19 @@
         if (['learn', 'verify', 'history'].includes(phase)) return { phase,
             url: matches(page) && page.kind === 'history' ? null : masteryUrl({ ...task, point, name: task.queue[task.index].name }) };
         if (['exam', 'answering'].includes(phase)) {
+            if (phase === 'exam' && !task.examKey && !task.examUrl) {
+                let selfUrl = null;
+                try {
+                    const url = new URL(href);
+                    const target = !url.username && !url.password ? route(url.href) : null;
+                    if (target?.kind === 'exam' && matches(target)) selfUrl = { phase, url: url.href, examUrl: url.href, examKey: target.key };
+                } catch { /* Current page is not an exam URL. */ }
+                if (selfUrl) return selfUrl;
+                if (!task.paused) throw Error('本轮正在等待平台打开练习，请稍候或先暂停后再恢复');
+                return { phase: 'verify',
+                    url: matches(page) && page.kind === 'history' ? null : masteryUrl({ ...task, point, name: task.queue[task.index].name }),
+                    historyLaunchRetries: null, launchedAt: null, launchPending: true };
+            }
             for (const candidate of [href, task.examUrl, ...candidates].filter(Boolean)) {
                 let url; try { url = new URL(candidate); } catch { continue; }
                 const target = route(url.href);
@@ -563,7 +581,8 @@
     function operationalDetails(details) {
         const allowed = new Set(['version','build','kind','task','id','phase','point','round','rounds','source','question','fingerprint',
             'verdict','reason','attempt','attempts','count','confirmed','total','status','ok','result','model','transport','method','mode',
-            'active','paused','course','cls','index','limit','duplicate','conflicts','elements','dropped','actions','direction']);
+            'active','paused','course','cls','index','limit','duplicate','conflicts','elements','dropped','actions','direction',
+            'target','filter','skipped','matched','hasCategoryMeta']);
         return Object.fromEntries(Object.entries(details).filter(([k,v]) => allowed.has(k) && ['string','number','boolean'].includes(typeof v))
             .map(([k,v]) => [k, typeof v === 'string' ? redact(v, logSecrets).slice(0,160) : v]));
     }
@@ -777,7 +796,20 @@
             controls.endpointPreview.textContent = provider === 'custom' ? '服务地址已识别，将自动补全请求路径' : '';
             controls.endpointPreview.title = endpoint;
         } catch (error) { controls.endpointPreview.textContent = error.message; }
-        controls.key.placeholder = profile?.key ? '已保存，输入可替换' : '填写此接口的 Key';
+        const preset = provider === 'deepseek' ? presets.deepseek : presets[controls.apiPreset.value];
+        const keyUrl = preset?.[3] ?? '';
+        controls.getKey.hidden = !keyUrl;
+        if (keyUrl) {
+            controls.getKey.href = keyUrl;
+            controls.getKey.title = `前往 ${preset[0]} 控制台获取 API Key（${keyUrl}）`;
+            controls.getKey.setAttribute('aria-label', `前往 ${preset[0]} 获取 API Key`);
+        } else {
+            controls.getKey.removeAttribute('href');
+            controls.getKey.title = '';
+            controls.getKey.removeAttribute('aria-label');
+        }
+        controls.key.placeholder = profile?.key ? '已保存，输入可替换'
+            : provider === 'custom' && endpoint && isLoopbackEndpoint(endpoint) ? '本地服务可留空' : '填写此接口的 Key';
         if (loadProfile && (profile || loadProfile === 'always')) {
             controls.model.value = profile?.model ?? (provider === 'deepseek' ? 'deepseek-flash' : '');
         }
@@ -1185,7 +1217,8 @@
             const courses = discoverCourses(payload);
             for (const course of courses) {
                 const key = `${course.course}:${course.cls}`;
-                knownCourses.set(key, { ...knownCourses.get(key), ...course });
+                knownCourses.set(key, { ...knownCourses.get(key), ...course, apiName: course.name,
+                    ...(course.studyCategory ? { apiCategory: course.studyCategory } : {}) });
             }
             if (view().kind === 'hub' && controls) scanCourseLinks();
             log('info', 'courses.discovered', { source: path, count: courses.length, courses });
@@ -1321,17 +1354,22 @@
     }
 
     const presets = {
-        siliconflow: ['SiliconFlow 硅基流动', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen3-8B'],
-        openai: ['OpenAI 官方', 'https://api.openai.com/v1', 'gpt-4o-mini'],
-        moonshot: ['Moonshot Kimi', 'https://api.moonshot.cn/v1', 'moonshot-v1-8k'],
-        glm: ['智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash'],
-        dashscope: ['阿里云百炼', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'],
-        ollama: ['本地 Ollama', 'http://127.0.0.1:11434/v1', 'qwen3:8b']
+        deepseek: ['DeepSeek 官方', 'https://api.deepseek.com/v1', 'deepseek-chat', 'https://platform.deepseek.com/api_keys'],
+        siliconflow: ['SiliconFlow 硅基流动', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen3-8B', 'https://cloud.siliconflow.cn/account/ak'],
+        dashscope: ['阿里云百炼（通义千问）', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus', 'https://bailian.console.aliyun.com/'],
+        glm: ['智谱 AI（GLM）', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash', 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys'],
+        moonshot: ['月之暗面（Kimi / Moonshot）', 'https://api.moonshot.cn/v1', 'moonshot-v1-8k', 'https://platform.moonshot.cn/console/api-keys'],
+        volcengine: ['火山方舟（豆包 Doubao）', 'https://ark.cn-beijing.volces.com/api/v3', 'doubao-seed-1-6-flash-250615', 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey'],
+        hunyuan: ['腾讯混元（Hunyuan）', 'https://api.hunyuan.cloud.tencent.com/v1', 'hunyuan-turbos-latest', 'https://console.cloud.tencent.com/hunyuan/api-key'],
+        qianfan: ['百度千帆（文心）', 'https://qianfan.baidubce.com/v2', 'ernie-4.5-turbo-32k', 'https://console.bce.baidu.com/iam/#/iam/apikey/list'],
+        openai: ['OpenAI 官方', 'https://api.openai.com/v1', 'gpt-4o-mini', 'https://platform.openai.com/api-keys'],
+        ollama: ['本地 Ollama（免 Key）', 'http://127.0.0.1:11434/v1', 'qwen3:8b', '']
     };
 
     function resetModels() {
         controls.modelRequest = null;
         controls.modelStatus = '';
+        controls.modelsFor = '';
         controls.models.replaceChildren();
         controls.fetchModels.disabled = false;
         controls.fetchModels.textContent = '获取模型';
@@ -1361,6 +1399,7 @@
             if (response.status !== 200) { ui.modelStatus = `获取失败（HTTP ${response.status}），请核对地址和 Key`; return; }
             const models = parseModelsResponse(JSON.parse(response.text)).filter(id => !key || !id.includes(key));
             for (const id of models) ui.models.append(new Option(id, id));
+            ui.modelsFor = JSON.stringify([endpoint, key]);
             ui.modelStatus = models.length ? `已获取 ${models.length} 个模型，可在模型名中选择或输入` : '列表为空，请手动填写模型名';
         } catch (error) {
             if (current()) ui.modelStatus = error instanceof SyntaxError ? '模型列表格式不正确，请手动填写'
@@ -1421,9 +1460,9 @@
 
     async function requestAI(messages, key, model, maxTokens, purpose) {
         key = normalizeAPIKey(key);
-        if (!key || !model) throw Error('请先保存当前接口的 API Key 和模型名');
-        if (!logSecrets.includes(key)) logSecrets.push(key);
         const config = { ...aiConfig(), key, model }, url = resolveAIEndpoint(config.provider, config.baseUrl);
+        if ((!key && !isLoopbackEndpoint(url)) || !model) throw Error('请先保存当前接口的 API Key 和模型名');
+        if (key && !logSecrets.includes(key)) logSecrets.push(key);
         const identity = apiIdentity(config);
         const stillCurrent = () => {
             try {
@@ -2455,12 +2494,71 @@
         }
     }
 
+    const nonEmptyDataset = el => Object.fromEntries(Object.entries(el?.dataset ?? {}).filter(([, value]) => String(value ?? '').trim() !== ''));
+    const TITLE_EXCLUDE = 'h1,h2,h3,h4,h5,h6,[role="heading"],[class*="title"],[class*="heading"],[class*="desc"],[class*="summary"],[class*="intro"],[class*="course-name"],[class*="item-name"],[class*="card-name"],[class*="point-name"],[class*="node-name"],[class*="lesson-name"],[class*="name-label"],[class*="label-name"]';
+    const BADGE_PRIMARY = '[class*="badge"],[class*="tag"],[class*="category"],[class*="requirement"]';
+    const BADGE_LABEL = '[class*="label"]';
+    const GENERIC_COURSE_LINK_RE = /^(?:继续学习|开始学习|进入学习|进入课程|去学习|查看课程|立即学习|学习|进入|查看|详情|打开)$/;
+
+    function resolveDomCategory(container, data, titleFields, links = []) {
+        const dataCat = detectStudyCategory(data);
+        if (dataCat) return { studyCategory: dataCat, categoryRank: 3, conflict: false };
+        const titleSelector = [TITLE_EXCLUDE, titleFields].join(',');
+        const titles = all(titleSelector, container);
+        const textFields = titles.filter(title => title.matches(titleFields) && !title.querySelector(titleFields));
+        // A layout row can contain both a title and a badge. Ignore wrappers that
+        // copy the link/title and inline formatting that only repeats its title.
+        const collect = selector => all(selector, container)
+            .filter(el => !links.some(link => el.contains(link)) && !titles.some(title => el.contains(title))
+                && !textFields.some(field => field.contains(el)))
+            .map(el => {
+                const text = norm(el.textContent);
+                if (titles.some(title => title.contains(el) && norm(title.textContent) === text)) return '';
+                return text;
+            })
+            .filter(Boolean)
+            .join(' ');
+        const primary = collect(BADGE_PRIMARY);
+        if (/必学|必修|选学|选修/.test(primary)) {
+            const cat = detectStudyCategory(primary);
+            return { studyCategory: cat, categoryRank: 2, conflict: !cat };
+        }
+        const secondary = collect(BADGE_LABEL);
+        if (/必学|必修|选学|选修/.test(secondary)) {
+            const cat = detectStudyCategory(secondary);
+            return { studyCategory: cat, categoryRank: 1, conflict: !cat };
+        }
+        return { studyCategory: null, categoryRank: 0, conflict: false };
+    }
+
+    function mergeCategory(existing, incoming) {
+        if (!existing) return incoming;
+        if (incoming.categoryRank > existing.categoryRank) return incoming;
+        if (incoming.categoryRank < existing.categoryRank) return existing;
+        if (existing.categoryRank === 0) return existing;
+        if (existing.conflict || incoming.conflict || existing.studyCategory !== incoming.studyCategory)
+            return { studyCategory: null, categoryRank: existing.categoryRank, conflict: true };
+        return existing;
+    }
+
+    function extractCourseLinkName(card, anchor, fallback) {
+        const titleEl = $('.course-name,.course-title,.item-title,h1,h2,h3,h4,[role="heading"]', card)
+            ?? all('[class*="title"]', card).find(el => !el.querySelector('[class*="title"]'));
+        const titleText = norm(titleEl?.textContent).slice(0, 80);
+        if (titleText) return { name: titleText, nameRank: 3 };
+        const anchorText = norm(anchor.textContent).slice(0, 80);
+        if (anchorText && !GENERIC_COURSE_LINK_RE.test(anchorText)) return { name: anchorText, nameRank: 2 };
+        if (anchorText) return { name: anchorText, nameRank: 1 };
+        return { name: fallback, nameRank: 0 };
+    }
+
     function readCardCatalog() {
         return cardCatalog(all('.item-content[id^="knowledgeId-"]').map(card => {
             const gauge = $('.item-top-right', card);
+            const data = nonEmptyDataset(card);
+            const resolved = resolveDomCategory(card, data, '.item-title');
             return { point: card.id.slice('knowledgeId-'.length), name: $('.item-title', card)?.textContent,
-                ...card.dataset, badgeText: all('[class*="tag"],[class*="label"],[class*="badge"],[class*="category"]', card)
-                    .map(el => el.textContent).join(' ') || card.textContent,
+                ...(resolved.studyCategory ? { studyCategory: resolved.studyCategory } : {}),
                 hasMastery: Boolean(gauge), masteryText: $('.item-top-right-svg', card)?.textContent ?? gauge?.textContent,
                 masteryLabel: /掌握度/.test($('.item-top-right-text', card)?.textContent ?? '') };
         }));
@@ -2516,17 +2614,36 @@
     }
 
     function scanCourseLinks() {
+        const domCourses = new Map();
         for (const anchor of all('a[href]')) {
             try {
                 const target = route(new URL(anchor.getAttribute('href'), location.href).href);
                 if (target?.course && target.cls && target.kind !== 'exam') {
-                    const key = `${target.course}:${target.cls}`, previous = knownCourses.get(key);
+                    const key = `${target.course}:${target.cls}`;
                     const card = anchor.closest('.course-card,.course-item') ?? anchor;
-                    knownCourses.set(key, { course: target.course, cls: target.cls,
-                        name: norm(anchor.textContent).slice(0, 80) || target.course,
-                        ...categoryFields({ ...card.dataset, ...anchor.dataset, badgeText: card.textContent }), ...previous });
+                    const mergedData = { ...nonEmptyDataset(card), ...nonEmptyDataset(anchor) };
+                    const resolved = resolveDomCategory(card, mergedData, '.course-name,.course-title,.item-title', [anchor]);
+                    const existing = domCourses.get(key);
+                    const candidate = extractCourseLinkName(card, anchor, target.course);
+                    const chosen = !existing || candidate.nameRank > existing.nameRank ? candidate : existing;
+                    const category = mergeCategory(existing?.category, resolved);
+                    domCourses.set(key, {
+                        course: target.course, cls: target.cls,
+                        name: chosen.name, nameRank: chosen.nameRank,
+                        category,
+                        ...(category.studyCategory ? { studyCategory: category.studyCategory } : {})
+                    });
                 }
             } catch { /* A malformed link is recorded in the DOM snapshot. */ }
+        }
+        for (const [key, domCourse] of domCourses) {
+            const previous = knownCourses.get(key);
+            const category = previous?.apiCategory ? { studyCategory: previous.apiCategory, apiCategory: previous.apiCategory }
+                : domCourse.studyCategory ? { studyCategory: domCourse.studyCategory } : {};
+            knownCourses.set(key, { course: domCourse.course, cls: domCourse.cls,
+                name: previous?.apiName || domCourse.name,
+                ...(previous?.apiName ? { apiName: previous.apiName } : {}),
+                ...category });
         }
         const filter = normalizeCourseFilter(aiConfig().courseFilter);
         const { matched, hasCategoryMeta } = filterByStudyCategory([...knownCourses.values()], filter);
@@ -2609,6 +2726,8 @@
                 pending: catalogPlan.pending.map(point => redact(point, logSecrets)), excluded: [...catalogPlan.excluded] } : null,
             settings: { provider: aiConfig().provider, endpoint: safeUrl(resolveAIEndpoint(aiConfig().provider, aiConfig().baseUrl)),
                 model: aiConfig().model, limit: aiConfig().limit,
+                masteryTarget: normalizeMasteryTarget(aiConfig().masteryTarget), courseFilter: normalizeCourseFilter(aiConfig().courseFilter),
+                keepAlive: aiConfig().keepAlive !== false, desktopNotify: aiConfig().desktopNotify === true,
                 configured: Boolean(aiConfig().key), localLogs: Boolean(aiConfig().localLogs), localDebug: Boolean(aiConfig().localDebug),
                 apiCheck: GM_getValue('mastery-api-check', null) },
             pages: pages.map(id => ({ documentId: id, events: id === DOCUMENT_ID ? [...logEntries] : GM_getValue(`mastery-panel-log-v2:${id}`, []) })) };
@@ -2843,7 +2962,6 @@
     function saveSettings() {
         const model = controls.model.value.trim();
         if (!controls.limit.reportValidity() || !controls.masteryTarget.reportValidity()) return null;
-        resetModels();
         if (!/^[^\s\x00-\x1f\x7f]{1,200}$/.test(model)) {
             setMessage('请填写 API 支持的模型名');
             controls.model.focus();
@@ -2868,12 +2986,20 @@
             settings.key = normalizeAPIKey(controls.key.value.trim() || apiProfile(endpoint)?.key || '');
         }
         catch (error) { setMessage(error.message); controls.key.focus(); return null; }
+        const previousEndpoint = resolveAIEndpoint(previous.provider, previous.baseUrl);
+        if (controls.modelsFor !== JSON.stringify([endpoint, settings.key])) resetModels();
+        else {
+            controls.modelRequest = null;
+            controls.modelStatus = '';
+            controls.fetchModels.disabled = false;
+            controls.fetchModels.textContent = '获取模型';
+        }
         if (apiIdentity(settings) !== apiIdentity(previous)) {
             GM_setValue('mastery-api-check', null); successfulAPITransport = null;
         }
         if (settings.key && !logSecrets.includes(settings.key)) logSecrets.push(settings.key);
         const profiles = GM_getValue('mastery-ai-profiles', {});
-        profiles[resolveAIEndpoint(previous.provider, previous.baseUrl)] = { key: previous.key, model: previous.model,
+        profiles[previousEndpoint] = { key: previous.key, model: previous.model,
             tokenParameter: previous.tokenParameter, sendTemperature: previous.sendTemperature, disableThinking: previous.disableThinking };
         profiles[endpoint] = { key: settings.key, model, tokenParameter: settings.tokenParameter,
             sendTemperature: settings.sendTemperature, disableThinking: settings.disableThinking };
@@ -2882,7 +3008,7 @@
         if (settings.provider === 'custom') GM_setValue('mastery-ai-custom-url', settings.baseUrl);
         controls.key.value = '';
         renderEndpointDraft();
-        setMessage(settings.key ? '接口设置已保存在本机脚本管理器' : '接口设置已保存，请为此接口填写对应的 API Key');
+        setMessage(settings.key || isLoopbackEndpoint(endpoint) ? '接口设置已保存在本机脚本管理器' : '接口设置已保存，请为此接口填写对应的 API Key');
         return settings;
     }
 
@@ -2976,7 +3102,7 @@
         const target = normalizeMasteryTarget(task.target);
         clearPointMemory(high >= target ? (target === 100 ? 'mastery-100' : 'mastery-target') : 'point-abandoned');
         const cleared = { answered: [], examKey: null, examUrl: null, paperInstance: null, submissionId: null,
-            count: null, answerRecovery: null, skipQuestion: null };
+            count: null, answerRecovery: null, skipQuestion: null, historyAutoReloads: null, historyLaunchRetries: null, launchPending: false };
         if (task.stopAfter && next >= task.stopAfter && next < task.queue.length) {
             updateTask(task, { ...cleared, active: false, paused: true, actor: null, results, index: next, phase: 'learn',
                 message: `本次限定验证已处理 ${next} 个点，剩余 ${task.queue.length - next} 个点保留在队列` });
@@ -3103,6 +3229,25 @@
     }
 
     let heartbeat = null, keepAliveUnsupported = false, pageHidden = false, captchaShown = false;
+    const workerTimers = new Map();
+    let workerTimerSeq = 0;
+    const monoNow = () => typeof performance?.now === 'function' ? performance.now() : Date.now();
+    function settleWorkerTimers() {
+        const now = monoNow();
+        for (const [id, entry] of workerTimers) {
+            workerTimers.delete(id);
+            setTimeout(entry.resolve, Math.max(0, Math.min(entry.ms, entry.due - now)));
+        }
+    }
+    pause = ms => {
+        if (!heartbeat || ms <= 0) return new Promise(resolve => setTimeout(resolve, ms));
+        return new Promise(resolve => {
+            const id = ++workerTimerSeq;
+            workerTimers.set(id, { resolve, ms, due: monoNow() + ms });
+            try { heartbeat.postMessage({ id, ms }); }
+            catch { workerTimers.delete(id); setTimeout(resolve, ms); }
+        });
+    };
     function safeRefresh() {
         if (pageHidden) return;
         try { refresh(); } catch (error) { waitFor('panel-refresh-failed', { message: error.message }); }
@@ -3111,14 +3256,22 @@
         if (!shouldRun || pageHidden) {
             heartbeat?.terminate();
             heartbeat = null;
+            settleWorkerTimers();
             return;
         }
         if (heartbeat || keepAliveUnsupported) return;
         let url;
         try {
-            url = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),1000)'], { type: 'text/javascript' }));
+            url = URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),1000);onmessage=e=>{if(e.data?.id)setTimeout(()=>postMessage({id:e.data.id}),e.data.ms)}'], { type: 'text/javascript' }));
             const worker = heartbeat = new Worker(url);
-            worker.onmessage = () => { if (worker === heartbeat) safeRefresh(); };
+            worker.onmessage = event => {
+                if (event.data?.id) {
+                    const entry = workerTimers.get(event.data.id);
+                    if (entry) { workerTimers.delete(event.data.id); entry.resolve(); }
+                    return;
+                }
+                if (worker === heartbeat) safeRefresh();
+            };
             worker.onerror = event => {
                 event.preventDefault();
                 if (heartbeat !== worker) return;
@@ -3149,16 +3302,28 @@
         fallback();
     }
 
-    function retryLaunch(task, page) {
-        const current = task.queue?.[task.index];
-        if (task.phase !== 'exam' || page.kind !== 'history' || !sameCourse(task, page)
-            || current?.point !== page.point || task.examKey || task.examUrl || !task.launchedAt
-            || Date.now() - task.launchedAt < HISTORY_LAUNCH_RETRY_MS) return null;
-        const key = `${page.point}:${current.rounds}`, retries = task.historyLaunchRetries?.[key] ?? 0;
+    function launchButton() {
+        if (findVisible('.el-loading-mask').length) return null;
         const buttons = findVisible(HS);
-        if (retries >= 2 || buttons.length !== 1 || buttons[0].matches(':disabled,[aria-disabled=true]')
-            || findVisible('.el-loading-mask').length) return null;
-        return { key, attempt: retries + 1, button: buttons[0] };
+        if (buttons.length !== 1) return null;
+        const button = buttons[0];
+        if (button.disabled || button.matches(':disabled,[aria-disabled="true"],.is-disabled,.disabled')) return null;
+        return button;
+    }
+
+    function pendingHistoryLaunch(task, page) {
+        const current = task.queue?.[task.index];
+        return task.phase === 'exam' && page.kind === 'history' && sameCourse(task, page)
+            && current?.point === page.point && !task.examKey && !task.examUrl && Boolean(task.launchedAt);
+    }
+
+    function retryLaunch(task, page) {
+        if (!pendingHistoryLaunch(task, page) || Date.now() - task.launchedAt < HISTORY_LAUNCH_RETRY_MS) return null;
+        const current = task.queue[task.index];
+        const key = `${page.point}:${current.rounds}`, retries = task.historyLaunchRetries?.[key] ?? 0;
+        const button = launchButton();
+        if (retries >= 2 || !button) return null;
+        return { key, attempt: retries + 1, button };
     }
 
     async function driveTask() {
@@ -3168,8 +3333,11 @@
         const initialRoute = routeIdentity(location.href);
         if (!task?.active || !page) return;
         if (task.answerRecovery?.nextAt > Date.now()) return;
-        const retry = retryLaunch(task, page);
-        if (!eligible(task, page) && !retry) {
+        const pendingLaunch = pendingHistoryLaunch(task, page);
+        const launchHigh = pendingLaunch ? observedMastery() : null;
+        const launchReached = launchHigh !== null && launchHigh >= normalizeMasteryTarget(task.target);
+        const retry = launchReached ? null : retryLaunch(task, page);
+        if (!eligible(task, page) && !retry && !launchReached) {
             waitFor('page-does-not-match-task', { phase: task.phase, kind: page.kind, course: page.course,
                 expectedCourse: task.course, expectedPoint: task.queue?.[task.index]?.point,
                 freshPage: pageFreshAt >= (task.enteredAfter ?? 0) });
@@ -3189,14 +3357,19 @@
                 return;
             }
             captchaShown = false;
-            if (retry) {
-                const next = retryLaunch(task, view());
-                if (next && next.key === retry.key && next.attempt === retry.attempt
-                    && transition(task, { historyLaunchRetries: { ...task.historyLaunchRetries, [next.key]: next.attempt },
-                        launchedAt: Date.now(), message: '历史页未成功跳转练习，正在自动重试进入…' })) {
-                    log('warn', 'history.launch-retry', { point: page.point, round: task.queue[task.index].rounds, attempt: next.attempt });
-                    flushLogs();
-                    next.button.click();
+            if (pendingHistoryLaunch(task, view())) {
+                const high = observedMastery();
+                if (high !== null && high >= normalizeMasteryTarget(task.target))
+                    return finishPoint(task, high, `平台已确认 ${high}%`);
+                if (retry) {
+                    const next = retryLaunch(task, view());
+                    if (next && next.key === retry.key && next.attempt === retry.attempt
+                        && transition(task, { historyLaunchRetries: { ...task.historyLaunchRetries, [next.key]: next.attempt },
+                            launchedAt: Date.now(), message: '历史页未成功跳转练习，正在自动重试进入…' })) {
+                        log('warn', 'history.launch-retry', { point: page.point, round: task.queue[task.index].rounds, attempt: next.attempt });
+                        flushLogs();
+                        next.button.click();
+                    }
                 }
                 return;
             }
@@ -3264,17 +3437,20 @@
                 if (!task) return;
                 const target = normalizeMasteryTarget(task.target);
                 if (high >= target) return finishPoint(task, high, `平台已确认 ${high}%`);
-                if (current.rounds >= task.limit) return finishPoint(task, high, `达到 ${task.limit} 轮上限`);
+                if (!task.launchPending && current.rounds >= task.limit) return finishPoint(task, high, `达到 ${task.limit} 轮上限`);
                 if (page.kind !== 'history') throw Error('当前不是掌握度提升页面');
                 if (updateTask(task, { phase: 'history', message: '准备进入掌握度练习' })) return;
             } else if (task.phase === 'history') {
-                const button = findVisible(HS);
-                if (button.length !== 1 || findVisible('.el-loading-mask').length) {
-                    waitFor('history-entry-missing-or-blocked', { matches: button.length, selectors: selectorCounts() }); return;
+                const high = observedMastery();
+                if (high !== null && high >= normalizeMasteryTarget(task.target))
+                    return finishPoint(task, high, `平台已确认 ${high}%`);
+                const button = launchButton();
+                if (!button) {
+                    waitFor('history-entry-missing-or-blocked', { matches: findVisible(HS).length, selectors: selectorCounts() }); return;
                 }
-                const queue = task.queue.map((point, i) => i === task.index ? { ...point, rounds: point.rounds + 1 } : point);
-                if (transition(task, { queue, phase: 'exam', examUrl: null, examKey: null, paperInstance: crypto.randomUUID(), submissionId: null, answered: [], launchedAt: Date.now(), message: '等待平台打开本轮练习' })) {
-                    log('info', 'navigation.click', { selector: HS, round: queue[task.index].rounds }); flushLogs(); button[0].click();
+                const queue = task.launchPending ? task.queue : task.queue.map((point, i) => i === task.index ? { ...point, rounds: point.rounds + 1 } : point);
+                if (transition(task, { queue, phase: 'exam', launchPending: false, examUrl: null, examKey: null, paperInstance: crypto.randomUUID(), submissionId: null, answered: [], launchedAt: Date.now(), message: '等待平台打开本轮练习' })) {
+                    log('info', 'navigation.click', { selector: HS, round: queue[task.index].rounds }); flushLogs(); button.click();
                 }
             } else if (['exam', 'answering'].includes(task.phase)) {
                 await answerExam(task, page);
@@ -3394,8 +3570,7 @@
         .concat(`https://${EXAM_HOST}/studentReviewTestOrExam/*`).join('\n');
     let ignoreOCS = false;
     function detectOCSConflict() {
-        const other = $('#ocs-panel,.ocs-panel,.ocs-container,ocs-root,[id^="ocs-"]');
-        return Boolean(other && !panel.contains(other));
+        return all('#ocs-panel,.ocs-panel,.ocs-container,ocs-root,#ocs-root,ocs-panel,[data-ocs-panel]').some(other => !panel?.contains(other));
     }
 
     async function copyOCSRules(shadow) {
@@ -3508,7 +3683,7 @@
                 .actions .start-task,.actions .primary,.actions .auto-toggle { grid-column:1/-1; }
                 label { display:block; margin-top:12px; font-size:13px; } input,select { display:block; width:100%; margin-top:5px; background:#fff; color:inherit; }
                 input:disabled { background:#eeeef1; color:#676770; }
-                input:focus-visible,select:focus-visible,button:focus-visible,summary:focus-visible,header:focus-visible { outline:2px solid #565660; outline-offset:3px; }
+                input:focus-visible,select:focus-visible,button:focus-visible,a.get-key:focus-visible,summary:focus-visible,header:focus-visible { outline:2px solid #565660; outline-offset:3px; }
                 input[type=checkbox] { display:inline; width:15px; height:15px; min-height:0; margin:0 7px 0 0; vertical-align:-2px; accent-color:#323238; }
                 .log-text { white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; font:12px/1.6 ui-monospace,Consolas,monospace; }
                 .plan-text { max-height:200px; overflow:auto; } small { color:#64646e; font-size:12px; }
@@ -3523,17 +3698,22 @@
                 .content { overflow-wrap:anywhere; }
                 .content :is(input,select,button,textarea) { min-width:0; max-width:100%; }
                 button:not(:disabled):active { background:#e7e7eb; box-shadow:inset 0 1px 3px #0002; }
-                .preset-chips,.model-row { display:grid; gap:5px; margin-top:6px; }
+                .preset-chips,.model-row,.key-row { display:grid; gap:5px; margin-top:6px; }
                 .preset-chips { grid-template-columns:repeat(6,minmax(0,1fr)); }
                 .preset-chips button { padding:4px 0; font-size:12px; }
                 .preset-chips [aria-pressed=true] { background:#303035; border-color:#303035; color:white; }
-                .model-row { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
-                .model-row input { margin:0; }
+                .model-row,.key-row { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+                .model-row input,.key-row input { margin:0; }
+                a.get-key { display:inline-flex; align-items:center; justify-content:center; padding:7px 10px; min-height:34px;
+                    border:1px solid #d7d7dc; border-radius:8px; background:#fff; color:#303035; text-decoration:none;
+                    font-size:13px; white-space:nowrap; box-shadow:0 1px 2px #00000006; }
+                a.get-key:hover { background:#f0f0f3; border-color:#b5b5bf; }
+                a.get-key:active { background:#e7e7eb; box-shadow:inset 0 1px 3px #0002; }
                 .ocs-banner { padding:10px; margin-bottom:12px; border:1px solid #ead4ad; background:#fff8eb; border-radius:10px; color:#704615; font-size:13px; }
                 .ocs-rules { width:100%; font:12px/1.5 monospace; }
                 .policy-status,.ocs-result { display:block; margin-top:6px; }
                 @media(max-width:360px) { .preset-chips { grid-template-columns:repeat(3,minmax(0,1fr)); } }
-                @media(max-width:440px) { button { min-height:44px; }.collapse { min-height:30px; }.content { padding:14px; } }
+                @media(max-width:440px) { button,a.get-key { min-height:44px; }.collapse { min-height:30px; }.content { padding:14px; } }
             </style>
             <div class="box" role="region" aria-label="掌握度助手">
               <header><span class="drag-grip" aria-hidden="true"></span><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><strong title="内部版本 ${VERSION} · ${BUILD}">掌握度助手 <small>v${VERSION}</small></strong><button type="button" class="collapse" aria-expanded="true">收起</button></header>
@@ -3555,7 +3735,8 @@
                     <label class="preset-row" hidden>快捷服务商预设<select name="apiPreset"><option value="">手动填写</option></select></label>
                     <label>服务地址<input name="baseUrl" type="url" placeholder="https://example.com/v1" autocomplete="off"></label>
                     <small class="endpoint-preview"></small>
-                    <label>API Key<input name="key" type="password" autocomplete="new-password"></label>
+                    <label for="zhs-api-key">API Key</label>
+                    <div class="key-row"><input id="zhs-api-key" name="key" type="password" autocomplete="new-password"><a class="get-key" target="_blank" rel="noopener noreferrer" hidden>获取 Key</a></div>
                     <label for="zhs-model">模型名</label>
                     <div class="model-row"><input id="zhs-model" name="model" type="text" list="zhs-model-list" placeholder="填写服务商提供的模型名称" autocomplete="off"><button type="button" class="fetch-models" hidden>获取模型</button></div>
                     <datalist id="zhs-model-list"></datalist>
@@ -3600,7 +3781,7 @@
             buttonBar = $('.actions', shadow);
             const config = aiConfig();
             controls = {
-                apiPreset: $('[name=apiPreset]', shadow), fetchModels: $('.fetch-models', shadow), models: $('#zhs-model-list', shadow),
+                apiPreset: $('[name=apiPreset]', shadow), fetchModels: $('.fetch-models', shadow), getKey: $('.get-key', shadow), models: $('#zhs-model-list', shadow),
                 masteryTarget: $('[name=masteryTarget]', shadow), courseFilter: $('[name=courseFilter]', shadow),
                 keepAlive: $('[name=keepAlive]', shadow), desktopNotify: $('[name=desktopNotify]', shadow),
                 policyStatus: $('.policy-status', shadow), ocs: $('.ocs-banner', shadow),
@@ -3680,7 +3861,15 @@
             controls.model.addEventListener('input', resetVisionDraft);
             syncVisionDraft();
             const matchPreset = () => {
-                controls.apiPreset.value = Object.keys(presets).find(key => presets[key][1] === controls.baseUrl.value.trim().replace(/\/+$/, '')) ?? '';
+                let currentEndpoint = '';
+                try { currentEndpoint = resolveAIEndpoint('custom', controls.baseUrl.value); } catch { /* incomplete URL */ }
+                const trimmed = controls.baseUrl.value.trim().replace(/\/+$/, '');
+                controls.apiPreset.value = Object.keys(presets).find(key => {
+                    const presetUrl = presets[key][1];
+                    if (presetUrl === trimmed) return true;
+                    try { return Boolean(currentEndpoint) && resolveAIEndpoint('custom', presetUrl) === currentEndpoint; }
+                    catch { return false; }
+                }) ?? '';
             };
             for (const [key, [label]] of Object.entries(presets)) controls.apiPreset.add(new Option(label, key));
             matchPreset();
@@ -3688,7 +3877,7 @@
             controls.key.addEventListener('input', resetModels);
             controls.apiPreset.onchange = () => {
                 const preset = presets[controls.apiPreset.value];
-                if (!preset) { controls.baseUrl.focus(); return; }
+                if (!preset) { renderEndpointDraft(); controls.baseUrl.focus(); return; }
                 const [, url, model] = preset;
                 let previous;
                 try { previous = resolveAIEndpoint('custom', controls.baseUrl.value); } catch { /* empty draft */ }
@@ -3714,7 +3903,9 @@
                 renderEndpointDraft();
             });
             controls.baseUrl.addEventListener('change', () => renderEndpointDraft('known'));
-            $('.settings', shadow).open = !config.key;
+            let initialKeyOptional = false;
+            try { initialKeyOptional = isLoopbackEndpoint(resolveAIEndpoint(config.provider, config.baseUrl)); } catch { /* unconfigured URL */ }
+            $('.settings', shadow).open = !config.key && !initialKeyOptional;
             $('form', shadow).addEventListener('submit', event => { event.preventDefault(); saveSettings(); });
             controls.testAPI.addEventListener('click', testAPI);
             $('.clear-key', shadow).addEventListener('click', () => {
@@ -3743,7 +3934,9 @@
             controls.auto = addButton('开启进入课程自动启动', () => {
                 const settings = saveSettings();
                 if (!settings) return;
-                if (!settings.key) { setMessage('请先保存 API Key'); return; }
+                let autoKeyOptional = false;
+                try { autoKeyOptional = isLoopbackEndpoint(resolveAIEndpoint(settings.provider, settings.baseUrl)); } catch { /* validated by saveSettings */ }
+                if (!settings.key && !autoKeyOptional) { setMessage('请先保存 API Key'); return; }
                 const automatic = autoConfig();
                 if (automatic.enabled) {
                     setAuto({ enabled: false, status: 'off' });
@@ -3762,7 +3955,7 @@
                 cancel = true;
                 const task = readTask();
                 if (task?.active || task?.paused)
-                    writeTask({ ...task, active: false, paused: false, cancelled: true, actor: null, answered: [], examKey: null, examUrl: null, paperInstance: null, submissionId: null, message: '本次任务已结束，进度保留' });
+                    writeTask({ ...task, active: false, paused: false, cancelled: true, actor: null, answered: [], examKey: null, examUrl: null, paperInstance: null, submissionId: null, historyAutoReloads: null, historyLaunchRetries: null, launchPending: false, message: '本次任务已结束，进度保留' });
                 setAuto({ enabled: false, status: 'off' });
                 clearPointMemory('task-ended'); setMessage('临时记忆已清除');
             });

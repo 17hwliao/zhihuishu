@@ -19,7 +19,8 @@ QUERY_FIELDS = {'point', 'pointId', 'classId', 'courseId', 'paperId', 'examPaper
 EVENT_FIELDS = {'version', 'build', 'kind', 'task', 'id', 'phase', 'point', 'round', 'rounds', 'source', 'question',
                 'fingerprint', 'verdict', 'reason', 'attempt', 'attempts', 'count', 'confirmed', 'total', 'status',
                 'ok', 'result', 'model', 'transport', 'method', 'mode', 'active', 'paused', 'course', 'cls',
-                'index', 'limit', 'duplicate', 'conflicts', 'elements', 'dropped', 'actions', 'page'}
+                'index', 'limit', 'duplicate', 'conflicts', 'elements', 'dropped', 'actions', 'direction', 'page',
+                'target', 'filter', 'skipped', 'matched', 'hasCategoryMeta'}
 
 
 def operational_event(event):
